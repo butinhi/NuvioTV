@@ -1,0 +1,31 @@
+# GitHub xoá bộ nhớ đệm không dùng trong 7 ngày. Đọc lại chữ ký vài ngày một lần để các bản APK sau vẫn cài đè được.
+name: Giữ chữ ký APK
+on:
+  schedule:
+    - cron: '23 4 */3 * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  giu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/cache/restore@v4
+        id: moi
+        with:
+          path: ~/.android/debug.keystore
+          key: nuvio-keystore-stable
+      # Lần đầu: chép chữ ký từ bộ nhớ đệm của nhánh dev cũ sang nhánh stable.
+      - uses: actions/cache/restore@v4
+        if: steps.moi.outputs.cache-hit != 'true'
+        with:
+          path: ~/.android/debug.keystore
+          key: thuyet-minh-debug-keystore-v1
+          fail-on-cache-miss: true
+      - uses: actions/cache/save@v4
+        if: steps.moi.outputs.cache-hit != 'true'
+        with:
+          path: ~/.android/debug.keystore
+          key: nuvio-keystore-stable
+      - run: keytool -list -v -keystore ~/.android/debug.keystore -storepass android | grep -m1 'SHA256:'

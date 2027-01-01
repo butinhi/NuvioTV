@@ -1,0 +1,128 @@
+# Nút "Run workflow": ghép phần thuyết minh (nhánh stable) với bản ổn định mới nhất của Nuvio rồi build APK.
+# Không đẩy gì lên kho, nên chạy lỗi cũng không ảnh hưởng nhánh nào.
+name: Cập nhật Nuvio bản mới
+on:
+  workflow_dispatch:
+    inputs:
+      build_lai:
+        description: Build lại dù chưa có bản mới
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: cap-nhat-nuvio
+  cancel-in-progress: true
+jobs:
+  cap-nhat:
+    name: Ghép và build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      UPSTREAM: https://github.com/NuvioMedia/NuvioTV.git
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: stable
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Tìm bản ổn định mới nhất và ghép
+        id: ghep
+        env:
+          BUILD_LAI: ${{ inputs.build_lai }}
+        run: |
+          # Chỉ nhận số phiên bản thuần như 1.3.0, bỏ qua beta.
+          tag=$(git ls-remote --tags --refs "$UPSTREAM" | sed 's#.*refs/tags/##' | grep -E '^v?[0-9]+\.[0-9]+(\.[0-9]+)?$' | sort -V | tail -1)
+          [ -n "$tag" ] || { echo "### ❌ Không tìm thấy bản ổn định nào của Nuvio" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+          git fetch -q "$UPSTREAM" "refs/tags/$tag:refs/tags/nuvio-goc"
+          if git merge-base --is-ancestor nuvio-goc HEAD; then
+            if [ "$BUILD_LAI" != "true" ]; then
+              echo "### ✅ Đang là bản mới nhất ($tag), không cần build" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          else
+            git config user.name github-actions
+            git config user.email github-actions@users.noreply.github.com
+            if ! git merge --no-edit nuvio-goc; then
+              {
+                echo "### ❌ Nuvio $tag sửa trùng chỗ với phần thuyết minh, không tự ghép được"
+                echo "App trên TV không bị ảnh hưởng. Gửi danh sách này cho Claude để xử lý:"
+                git diff --name-only --diff-filter=U | sed 's/^/- /'
+              } >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+          fi
+          echo "build=true" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v5
+        if: steps.ghep.outputs.build == 'true'
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - uses: actions/cache@v4
+        id: khoa
+        if: steps.ghep.outputs.build == 'true'
+        with:
+          path: ~/.android/debug.keystore
+          key: nuvio-keystore-stable
+
+      - name: Chuẩn bị chữ ký
+        if: steps.ghep.outputs.build == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.NUVIO_KEYSTORE_BASE64 }}
+          CACHE_HIT: ${{ steps.khoa.outputs.cache-hit }}
+        run: |
+          mkdir -p ~/.android
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
+          elif [ "$CACHE_HIT" != "true" ]; then
+            keytool -genkeypair -keystore ~/.android/debug.keystore \
+              -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            echo "### ⚠️ Chữ ký cũ không còn. Phải gỡ app trên TV trước khi cài bản này" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Build
+        if: steps.ghep.outputs.build == 'true'
+        env:
+          CI_USE_DEBUG_SIGNING: 'true'
+        run: |
+          export ANDROID_USER_HOME="$HOME/.android"
+          printf 'TRAKT_CLIENT_ID=ci-test\nTRAKT_CLIENT_SECRET=ci-test\n' > local.properties
+          ./gradlew :app:assembleFullRelease --stacktrace
+
+      - name: Kiểm tra chữ ký và đặt tên file
+        if: steps.ghep.outputs.build == 'true'
+        run: |
+          saved=$(keytool -list -v -keystore ~/.android/debug.keystore -storepass android | grep -m1 'SHA256:' | tr -d ' :' | sed 's/.*SHA256//' | tr 'A-F' 'a-f')
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          version=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' app/build.gradle.kts | head -1)
+          [ -n "$saved" ] && [ -n "$version" ]
+          for pair in arm64-v8a:64bit armeabi-v7a:32bit; do
+            file="app/build/outputs/apk/full/release/app-full-${pair%%:*}-release.apk"
+            apk=$("$tools/apksigner" verify --print-certs "$file" | grep -m1 'SHA-256 digest' | awk '{print $NF}')
+            "$tools/aapt2" dump badging "$file" | grep -E "^package|^native-code|^application-label:"
+            echo "saved=$saved"; echo "apk=$apk"
+            [ "$saved" = "$apk" ]
+            cp "$file" "$RUNNER_TEMP/Nuvio-$version-${pair##*:}.apk"
+          done
+          ls -l "$RUNNER_TEMP"/Nuvio-*.apk
+          echo "### ✅ Xong Nuvio $version, tải file 64bit hoặc 32bit ở mục Artifacts bên dưới" >> "$GITHUB_STEP_SUMMARY"
+
+      # archive: false tải lên đúng file APK, không đóng gói zip; mỗi lần chỉ được một file.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.ghep.outputs.build == 'true'
+        with:
+          path: ${{ runner.temp }}/Nuvio-*-64bit.apk
+          archive: false
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.ghep.outputs.build == 'true'
+        with:
+          path: ${{ runner.temp }}/Nuvio-*-32bit.apk
+          archive: false
+          if-no-files-found: error

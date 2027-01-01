@@ -1,0 +1,12 @@
+// Lets Cloudflare deploy the subtitle addon when it builds from the repository root.
+{
+  "name": "nuviotv",
+  "main": "addon-dich-phu-de/src/worker.js",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": true,
+  // Gemini refuses requests from some regions (Hong Kong among them), so run in the US.
+  "placement": { "region": "aws:us-east-1" },
+  "triggers": { "crons": ["*/10 * * * *"] },
+  "ai": { "binding": "AI" },
+  "kv_namespaces": [{ "binding": "PHU_DE" }]
+}

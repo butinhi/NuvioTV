@@ -20,7 +20,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
-          key: thuyet-minh-debug-keystore-v1
+          key: nuvio-keystore-stable
       - name: Create signing key on first build
         run: |
           mkdir -p ~/.android
