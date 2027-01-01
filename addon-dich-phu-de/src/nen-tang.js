@@ -43,7 +43,7 @@ export async function platformCatalog(type, id, skip, env) {
   const platform = PLATFORMS[id];
   if (!platform) return null;
   const page = Math.ceil(Math.max(0, skip) / PAGE_SIZE) + 1;
-  const key = `nentang1:${type}:${id}:${page}`;
+  const key = `nentang2:${type}:${id}:${page}`;
   const saved = env.PHU_DE ? await env.PHU_DE.get(key) : null;
   if (saved) return JSON.parse(saved);
 
@@ -70,13 +70,14 @@ export async function platformCatalog(type, id, skip, env) {
 
 async function toMeta(item, type, kind, env) {
   // Nuvio và các addon khác nhận phim theo mã IMDb.
-  const imdb = (await tmdb(`/${kind}/${item.id}/external_ids`, env)).imdb_id;
+  const english = await tmdb(`/${kind}/${item.id}`, env, { language: 'en-US', append_to_response: 'external_ids' });
+  const imdb = english.external_ids?.imdb_id;
   if (!/^tt\d+$/.test(imdb || '')) return null;
   const released = item.release_date || item.first_air_date || '';
   return {
     id: imdb,
     type,
-    name: item.title || item.name,
+    name: readableName(item, english),
     poster: item.poster_path ? `${IMAGE}/w500${item.poster_path}` : `https://images.metahub.space/poster/medium/${imdb}/img`,
     background: item.backdrop_path ? `${IMAGE}/w1280${item.backdrop_path}` : undefined,
     description: item.overview || undefined,
@@ -84,6 +85,14 @@ async function toMeta(item, type, kind, env) {
     released: released ? `${released}T00:00:00.000Z` : undefined,
     genres: (item.genre_ids || []).map((g) => GENRES[g]).filter(Boolean),
   };
+}
+
+// Chưa có tên Việt thì TMDB trả tên gốc (chữ Hàn, Ả Rập...), nên dùng tên tiếng Anh cho dễ đọc.
+function readableName(item, english) {
+  const name = item.title || item.name;
+  const untranslated = name === (item.original_title || item.original_name);
+  if (!untranslated || ['vi', 'en'].includes(item.original_language)) return name;
+  return english.title || english.name || name;
 }
 
 async function tmdb(path, env, params = {}) {

@@ -8,10 +8,12 @@ function setup({ key = 'abc' } = {}) {
     const url = new URL(input); calls.push(url);
     if (url.pathname.includes('/discover/')) return Response.json({ results: [
       { id: 1, title: 'Phim A', name: 'Phim A', release_date: '2026-12-30', overview: 'Nội dung', poster_path: '/a.jpg', backdrop_path: '/b.jpg', genre_ids: [28, 999] },
-      { id: 2, title: 'Không có IMDb', release_date: '2026-12-29' }, { id: 3, title: 'Lỗi' }] });
-    if (url.pathname.endsWith('/1/external_ids')) return Response.json({ imdb_id: 'tt0000001' });
-    if (url.pathname.endsWith('/3/external_ids')) return new Response('', { status: 500 });
-    return Response.json({ imdb_id: null });
+      { id: 2, title: 'Không có IMDb', release_date: '2026-12-29' }, { id: 3, title: 'Lỗi' },
+      { id: 4, title: 'चोर २', original_title: 'चोर २', original_language: 'hi', release_date: '2026-12-16' }] });
+    if (url.pathname.endsWith('/movie/1')) return Response.json({ title: 'Film A', external_ids: { imdb_id: 'tt0000001' } });
+    if (url.pathname.endsWith('/movie/4')) return Response.json({ title: 'Thief 2', external_ids: { imdb_id: 'tt0000004' } });
+    if (url.pathname.endsWith('/movie/3')) return new Response('', { status: 500 });
+    return Response.json({ external_ids: { imdb_id: null } });
   };
   const env = { TMDB_API_KEY: key, PHU_DE: { get: async (k) => kv.get(k) ?? null, put: async (k, v) => void kv.set(k, v) } };
   const get = async (path) => { const r = await worker.fetch(new Request('https://w.dev' + path), env, { waitUntil() {} }); return { r, body: await r.json() }; };
@@ -27,7 +29,7 @@ test('danh mục có đủ phim và loạt phim cho từng nền tảng', async 
 test('lấy phim mới của nền tảng, bỏ phim thiếu mã IMDb, lần sau dùng bản lưu', async () => {
   const { get, calls } = setup();
   const { body } = await get('/nen-tang/catalog/movie/netflix.json');
-  assert.deepEqual(body.metas.map((m) => [m.id, m.name, m.releaseInfo, m.genres]), [['tt0000001', 'Phim A', '2026', ['Hành động']]]);
+  assert.deepEqual(body.metas.map((m) => [m.id, m.name, m.releaseInfo, m.genres]), [['tt0000001', 'Phim A', '2026', ['Hành động']], ['tt0000004', 'Thief 2', '2026', []]]);
   assert.equal(calls[0].searchParams.get('with_watch_providers'), '8');
   const before = calls.length;
   await get('/nen-tang/catalog/movie/netflix.json');
