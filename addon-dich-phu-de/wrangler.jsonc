@@ -3,6 +3,8 @@
   "main": "src/worker.js",
   "compatibility_date": "2026-10-01",
   "workers_dev": true,
+  // Keep variables typed in the dashboard; otherwise each deployment deletes the ones not stored as secrets.
+  "keep_vars": true,
   // Gemini refuses requests from some regions (Hong Kong among them), so run in the US.
   "placement": { "region": "aws:us-east-1" },
   "triggers": { "crons": ["*/10 * * * *"] },
