@@ -239,6 +239,9 @@ class AddonPreferences @Inject constructor(
     }
 
     private fun getDefaultAddons(): Set<String> = setOf(
+        // Order matters: the first add-on with metadata wins, so the Vietnamese one goes above Cinemeta.
+        "https://nuviotv.18120.workers.dev/phim",
+        "https://nuviotv.18120.workers.dev",
         "https://v3-cinemeta.strem.io",
         "https://opensubtitles-v3.strem.io"
     )
