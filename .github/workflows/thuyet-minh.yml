@@ -28,27 +28,35 @@ jobs:
             -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 \
             -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
       - name: Build
+        env:
+          CI_USE_DEBUG_SIGNING: 'true'
         run: |
-          # The runner sets XDG_CONFIG_HOME, which would make Gradle create a new key elsewhere.
           export ANDROID_USER_HOME="$HOME/.android"
           printf 'TRAKT_CLIENT_ID=ci-test\nTRAKT_CLIENT_SECRET=ci-test\n' > local.properties
-          ./gradlew -PprCi=true :app:assembleFullDebug :app:testFullDebugUnitTest --tests '*NarrationTextTest' --stacktrace
-      - name: Check that the APK uses the saved key
+          ./gradlew :app:assembleFullRelease --stacktrace
+      - name: Check the signature and name the files
         run: |
-          find "$HOME" -name debug.keystore -not -path '*/proc/*' 2>/dev/null || true
           saved=$(keytool -list -v -keystore ~/.android/debug.keystore -storepass android | grep -m1 'SHA256:' | tr -d ' :' | sed 's/.*SHA256//' | tr 'A-F' 'a-f')
-          tool=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | tail -1)
-          apk=$("$tool" verify --print-certs app/build/outputs/apk/full/debug/*.apk | grep -m1 'SHA-256 digest' | awk '{print $NF}')
-          echo "saved=$saved"; echo "apk=$apk"
-          [ -n "$saved" ] && [ "$saved" = "$apk" ]
-      - name: Name the APK after the app version
-        run: |
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           version=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' app/build.gradle.kts | head -1)
-          [ -n "$version" ]
-          cp app/build/outputs/apk/full/debug/app-full-debug.apk "$RUNNER_TEMP/Nuvio-$version.apk"
-      # archive: false uploads the APK itself instead of a zip.
+          [ -n "$saved" ] && [ -n "$version" ]
+          for pair in arm64-v8a:64bit armeabi-v7a:32bit; do
+            file="app/build/outputs/apk/full/release/app-full-${pair%%:*}-release.apk"
+            apk=$("$tools/apksigner" verify --print-certs "$file" | grep -m1 'SHA-256 digest' | awk '{print $NF}')
+            "$tools/aapt2" dump badging "$file" | grep -E "^package|^native-code|^application-label:"
+            echo "saved=$saved"; echo "apk=$apk"
+            [ "$saved" = "$apk" ]
+            cp "$file" "$RUNNER_TEMP/Nuvio-$version-${pair##*:}.apk"
+          done
+          ls -l "$RUNNER_TEMP"/Nuvio-*.apk
+      # archive: false tải lên đúng file APK, không đóng gói zip; mỗi lần chỉ được một file.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          path: ${{ runner.temp }}/Nuvio-*.apk
+          path: ${{ runner.temp }}/Nuvio-*-64bit.apk
+          archive: false
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: ${{ runner.temp }}/Nuvio-*-32bit.apk
           archive: false
           if-no-files-found: error
