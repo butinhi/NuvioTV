@@ -790,7 +790,7 @@ fun ModernHomeContent(
                             ageRatingText = enrichedItem.ageRating,
                             statusText = enrichedItem.status,
                             countryText = enrichedItem.country,
-                            languageText = enrichedItem.language?.uppercase(),
+                            languageText = enrichedItem.language?.let { com.nuvio.tv.domain.model.localizedLanguageName(it).uppercase() },
                             genres = enrichedItem.genres.take(3).asStable(),
                             poster = enrichedItem.poster,
                             backdrop = enrichedItem.backdropUrl,

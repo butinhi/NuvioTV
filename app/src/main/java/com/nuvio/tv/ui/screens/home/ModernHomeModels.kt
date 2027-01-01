@@ -573,7 +573,7 @@ internal fun buildCatalogItem(
         ageRatingText = item.ageRating,
         statusText = item.status,
         countryText = item.country,
-        languageText = item.language?.uppercase(),
+        languageText = item.language?.let { com.nuvio.tv.domain.model.localizedLanguageName(it).uppercase() },
         genres = item.genres.take(3).asStable(),
         poster = item.poster,
         backdrop = item.backdropUrl,

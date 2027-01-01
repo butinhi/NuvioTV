@@ -12,8 +12,9 @@ function setup({ episodes = 0, ai = true, slow = 0 } = {}) {
     ? (String(url).includes('tt404') ? new Response('{}') : Response.json({ meta: meta() })) : new Response('{}', { status: 429 });
   const env = { GEMINI_API_KEY: 'k', PHU_DE: { get: async (k) => kv.get(k) ?? null, put: async (k, v) => void kv.set(k, v) },
     AI: { run: async (model, { messages }) => {
-      calls.push(model);
       if (!ai) throw new Error('hết hạn mức');
+      if (messages[0].content.startsWith('Đặt tên')) return { response: '0|Show' };
+      calls.push(model);
       if (slow && model.includes('gemma-4')) {
         await new Promise((r) => setTimeout(r, slow));
         return { response: 'Bản dịch hay hơn.' };

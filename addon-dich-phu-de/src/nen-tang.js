@@ -1,5 +1,7 @@
 // Danh mục phim mới theo nền tảng (Netflix, HBO Max, Apple TV+...). Dữ liệu: TMDB, thông tin nền tảng do JustWatch cung cấp.
 
+import { nameWithAi } from './ten-phim.js';
+
 const TMDB = 'https://api.themoviedb.org/3';
 const IMAGE = 'https://image.tmdb.org/t/p';
 // Danh sách ở Mỹ đầy đủ nhất; nhiều nền tảng chưa có dữ liệu cho Việt Nam.
@@ -39,13 +41,14 @@ export function platformManifest() {
   };
 }
 
-export async function platformCatalog(type, id, skip, env) {
+/** Trả về { metas, complete }; complete là false khi còn tên phim đang dịch nền. */
+export async function platformCatalog(type, id, skip, env, ctx) {
   const platform = PLATFORMS[id];
   if (!platform) return null;
   const page = Math.ceil(Math.max(0, skip) / PAGE_SIZE) + 1;
-  const key = `nentang2:${type}:${id}:${page}`;
+  const key = `nentang3:${type}:${id}:${page}`;
   const saved = env.PHU_DE ? await env.PHU_DE.get(key) : null;
-  if (saved) return JSON.parse(saved);
+  if (saved) return finish(JSON.parse(saved), env, ctx);
 
   const kind = type === 'series' ? 'tv' : 'movie';
   const date = type === 'series' ? 'first_air_date' : 'primary_release_date';
@@ -65,7 +68,13 @@ export async function platformCatalog(type, id, skip, env) {
   });
   const metas = (await Promise.all((found.results || []).map((item) => toMeta(item, type, kind, env).catch(() => null)))).filter(Boolean);
   if (metas.length && env.PHU_DE) await env.PHU_DE.put(key, JSON.stringify(metas), { expirationTtl: KEEP_SECONDS });
-  return metas;
+  return finish(metas, env, ctx);
+}
+
+async function finish(items, env, ctx) {
+  const metas = items.map(({ untranslated, ...meta }) => meta);
+  const complete = await nameWithAi(metas.filter((_, i) => items[i].untranslated), env, ctx);
+  return { metas, complete };
 }
 
 async function toMeta(item, type, kind, env) {
@@ -77,7 +86,7 @@ async function toMeta(item, type, kind, env) {
   return {
     id: imdb,
     type,
-    name: readableName(item, english),
+    ...readableName(item, english),
     poster: item.poster_path ? `${IMAGE}/w500${item.poster_path}` : `https://images.metahub.space/poster/medium/${imdb}/img`,
     background: item.backdrop_path ? `${IMAGE}/w1280${item.backdrop_path}` : undefined,
     description: item.overview || undefined,
@@ -91,8 +100,8 @@ async function toMeta(item, type, kind, env) {
 function readableName(item, english) {
   const name = item.title || item.name;
   const untranslated = name === (item.original_title || item.original_name);
-  if (!untranslated || ['vi', 'en'].includes(item.original_language)) return name;
-  return english.title || english.name || name;
+  if (!untranslated || item.original_language === 'vi') return { name };
+  return { name: english.title || english.name || name, untranslated: true };
 }
 
 export async function tmdb(path, env, params = {}) {
@@ -111,11 +120,11 @@ export async function tmdb(path, env, params = {}) {
 }
 
 /** Dùng cho trang kiểm tra: mã nền tảng còn đúng không và có phim không. */
-export async function checkPlatforms(env) {
+export async function checkPlatforms(env, ctx) {
   try {
     const providers = (await tmdb('/watch/providers/movie', env, { watch_region: REGION })).results || [];
     const names = new Map(providers.map((p) => [String(p.provider_id), p.provider_name]));
-    const metas = await platformCatalog('movie', 'netflix', 0, env);
+    const { metas } = await platformCatalog('movie', 'netflix', 0, env, ctx);
     return {
       ok: metas.length > 0,
       text: Object.values(PLATFORMS).slice(1).map((p) => `${p.name}: ${names.get(p.ids) || 'KHÔNG THẤY MÃ'}`).join(', ')

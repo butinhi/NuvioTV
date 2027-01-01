@@ -33,7 +33,7 @@ export default {
     const base = url.origin + (pass ? '/' + encodeURIComponent(pass) : '');
     try {
       if (path === '/manifest.json') return json(manifest());
-      if (path === '/kiem-tra') return await checkPage(env);
+      if (path === '/kiem-tra') return await checkPage(env, ctx);
       if (path === '/dich.srt') return await translated(url, env, ctx);
       if (path === '/phim/manifest.json') return json(metaManifest());
       const film = path.match(/^\/phim\/meta\/(movie|series)\/(tt\d+)\.json$/);
@@ -46,7 +46,7 @@ export default {
       // App lấy danh sách Cinemeta qua đây để có tên phim tiếng Việt.
       const named = url.pathname.match(/^\/ten-viet\/catalog\/(movie|series)\/([^?]+)\.json$/);
       if (named) {
-        const result = await vietnameseCatalog(named[1], named[2], env);
+        const result = await vietnameseCatalog(named[1], named[2], env, ctx);
         if (!result) return json({ metas: [] }, 502);
         return json(result.body, 200, { 'cache-control': `max-age=${result.complete ? 3600 : 60}` });
       }
@@ -54,12 +54,12 @@ export default {
       const list = path.match(/^\/nen-tang\/catalog\/(movie|series)\/([a-z-]+)(?:\/([^/]+))?\.json$/);
       if (list) {
         const skip = Number(new URLSearchParams(list[3] || '').get('skip')) || 0;
-        const metas = await platformCatalog(list[1], list[2], skip, env).catch((e) => {
+        const result = await platformCatalog(list[1], list[2], skip, env, ctx).catch((e) => {
           console.error(e);
-          return [];
+          return { metas: [] };
         });
-        if (!metas) return json({ metas: [] }, 404);
-        return json({ metas }, 200, { 'cache-control': `max-age=${metas.length ? 3600 : 60}` });
+        if (!result) return json({ metas: [] }, 404);
+        return json({ metas: result.metas }, 200, { 'cache-control': `max-age=${result.metas.length && result.complete ? 3600 : 60}` });
       }
       const match = path.match(/^\/subtitles\/(movie|series)\/([^/]+?)(?:\/([^/]+))?\.json$/);
       if (match) return json({ subtitles: await listSubtitles(match, base) });
@@ -304,9 +304,9 @@ function parseSrt(text) {
 
 // ---------- Trang web ----------
 
-async function checkPage(env) {
+async function checkPage(env, ctx) {
   const problem = { text: '' };
-  const [answer, film, platforms] = await Promise.all([askGemini(prompt('', '', '0|Hello, my friend.'), env, problem), checkMetaAi(env), checkPlatforms(env)]);
+  const [answer, film, platforms] = await Promise.all([askGemini(prompt('', '', '0|Hello, my friend.'), env, problem), checkMetaAi(env), checkPlatforms(env, ctx)]);
   return page((answer
     ? `<h1>✅ Hoạt động tốt</h1><p>Gemini dịch thử: <b>${escapeHtml(answer.replace(/^0\|/, ''))}</b></p>
        <p>Kho lưu bản dịch: ${env.PHU_DE ? 'có' : 'chưa gắn (vẫn dùng được, nhưng mỗi lần xem phải dịch lại)'}</p>`

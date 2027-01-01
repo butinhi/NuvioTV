@@ -1,11 +1,16 @@
 // Tên phim tiếng Việt chính thức từ TMDB. Phim chưa có tên Việt thì giữ tên cũ.
 import { tmdb } from './nen-tang.js';
+import { MODELS, runModel, pause } from './thong-tin.js';
 
 const CINEMETA = 'https://v3-cinemeta.strem.io';
 const DAY = 86400;
 // Gói miễn phí của Cloudflare cho 50 lượt gọi ra ngoài mỗi yêu cầu; phần còn lại tra ở lần hỏi sau.
 const LOOKUPS_PER_VIEW = 40;
 const NAME_WAIT_MS = 2000;
+// Thời gian chờ AI dịch tên; quá thì hiện tên cũ trước, lần tải sau sẽ có.
+export const AI_NAME_WAIT_MS = 3500;
+const AI_HEDGE_MS = 1800;
+const NAMES_PER_CALL = 12;
 
 /** Trả về { name, film }; name là '' nếu TMDB chưa có tên Việt. */
 async function findFilm(type, id, env) {
@@ -39,7 +44,7 @@ export async function vietnameseName(type, id, env) {
 }
 
 /** Danh sách của Cinemeta với tên tiếng Việt. Trả về { body, complete }, hoặc null nếu Cinemeta lỗi. */
-export async function vietnameseCatalog(type, rest, env) {
+export async function vietnameseCatalog(type, rest, env, ctx) {
   const response = await fetch(`${CINEMETA}/catalog/${type}/${rest}.json`);
   if (!response.ok) return null;
   const body = await response.json();
@@ -62,5 +67,85 @@ export async function vietnameseCatalog(type, rest, env) {
     // Logo tiếng Anh che mất tên Việt; không có logo thì Nuvio hiện tên bằng chữ.
     delete film.logo;
   }
-  return { body, complete: found === waiting.length };
+  // Tìm kiếm cần nhanh nên không chờ AI.
+  const unnamed = rest.includes('search=') ? [] : films.filter((m) => names[m.id] === '');
+  const named = await nameWithAi(unnamed, env, ctx);
+  return { body, complete: found === waiting.length && named };
+}
+
+/** Dịch tên bằng AI và ghi thẳng vào danh sách. Trả về false nếu chưa xong kịp (phần còn lại chạy nền). */
+export async function nameWithAi(films, env, ctx) {
+  if (!films.length) return true;
+  let done = false;
+  const job = aiNames(films.map((m) => ({ id: m.id, name: m.name, story: m.description })), env).then((names) => {
+    for (const film of films) {
+      if (!names[film.id]) continue;
+      film.name = names[film.id];
+      delete film.logo;
+    }
+    done = films.every((m) => m.id in names);
+  }).catch((error) => console.warn(String(error)));
+  ctx.waitUntil(job);
+  await Promise.race([job, new Promise((resolve) => setTimeout(resolve, AI_NAME_WAIT_MS))]);
+  return done;
+}
+
+/** Trả về { mã phim: tên Việt }, '' nghĩa là tên riêng nên giữ nguyên. Phim dịch lỗi thì không có trong kết quả. */
+export async function aiNames(films, env) {
+  const names = {};
+  const saved = await Promise.all(films.map((f) => env.PHU_DE ? env.PHU_DE.get('aiten1:' + f.id) : null));
+  const waiting = films.filter((f, i) => {
+    if (saved[i] === null) return true;
+    names[f.id] = saved[i];
+    return false;
+  });
+  if (!env.AI) {
+    for (const film of waiting) names[film.id] = '';
+    return names;
+  }
+  const groups = [];
+  for (let i = 0; i < waiting.length; i += NAMES_PER_CALL) groups.push(waiting.slice(i, i + NAMES_PER_CALL));
+  const results = await Promise.allSettled(groups.map((group) => translateGroup(group, env)));
+  for (const r of results) {
+    if (r.status === 'rejected') {
+      console.warn(String(r.reason));
+      continue;
+    }
+    Object.assign(names, r.value);
+    if (env.PHU_DE) await Promise.all(Object.entries(r.value).map(([id, name]) => env.PHU_DE.put('aiten1:' + id, name, { expirationTtl: DAY * 180 })));
+  }
+  return names;
+}
+
+async function translateGroup(group, env) {
+  const prompt = namePrompt(group);
+  const run = async (model) => {
+    const names = readNames(await runModel(env, model, prompt), group);
+    if (!Object.keys(names).length) throw new Error(model + ' không dịch được tên');
+    return names;
+  };
+  const best = run(MODELS[0]);
+  return Promise.any([best, pause(AI_HEDGE_MS, best).then(() => run(MODELS[1])).catch(() => run(MODELS[2]))]);
+}
+
+function namePrompt(group) {
+  const line = (text, max) => String(text || '').replace(/[\s|]+/g, ' ').trim().slice(0, max);
+  return `Đặt tên tiếng Việt cho các phim dưới đây, ngắn gọn, tự nhiên như tên phim phát hành ở Việt Nam, đúng nghĩa tên gốc và hợp nội dung.
+Tên gốc có thể là tiếng Anh, Tây Ban Nha, Ba Lan hay tiếng khác: đều phải dịch sang tiếng Việt. Tên người, địa danh, thương hiệu thì giữ nguyên trong tên phim. Nếu cả tên phim chỉ là tên riêng thì chép lại y nguyên.
+Mỗi dòng có dạng SỐ|TÊN PHIM|NỘI DUNG. Với mỗi dòng chỉ trả về SỐ|TÊN TIẾNG VIỆT, không thêm gì khác.
+
+${group.map((f, i) => `${i}|${line(f.name, 120)}|${line(f.story, 200)}`).join('\n')}`;
+}
+
+function readNames(answer, group) {
+  const names = {};
+  for (const row of answer.split('\n')) {
+    const match = row.match(/^\s*(\d+)\s*\|\s*([^|]+)/);
+    const film = match && group[Number(match[1])];
+    if (!film) continue;
+    const name = match[2].replace(/\*\*/g, '').trim().replace(/^["“](.*)["”]$/, '$1').trim();
+    if (!name || name.length > 120) continue;
+    names[film.id] = name.toLowerCase() === String(film.name).trim().toLowerCase() ? '' : name;
+  }
+  return names;
 }

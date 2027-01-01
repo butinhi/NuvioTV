@@ -766,7 +766,7 @@ private fun MetaInfoRow(
         buildList<String> {
             runtimeText?.takeIf { it.isNotBlank() }?.let { add(it) }
             meta.country?.trim()?.takeIf { it.isNotBlank() }?.let { add(normalizeCountryLabel(it)) }
-            meta.language?.trim()?.takeIf { it.isNotBlank() }?.let { add(it.uppercase()) }
+            meta.language?.trim()?.takeIf { it.isNotBlank() }?.let { add(com.nuvio.tv.domain.model.localizedLanguageName(it).uppercase()) }
         }
     }
 

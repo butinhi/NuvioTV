@@ -1,5 +1,6 @@
 package com.nuvio.tv.domain.model
 
+import java.util.Locale
 import androidx.compose.runtime.Immutable
 import com.nuvio.tv.core.util.isEpisodeReleaseAired
 import com.nuvio.tv.core.util.parseEpisodeReleaseInstant
@@ -131,6 +132,13 @@ internal fun normalizeLanguageCode(language: String?): String? {
     return LANGUAGE_NORMALIZATION_MAP[normalized] ?: normalized
 }
 
+/** Language name in the app's language, e.g. "Korean" or "ko" -> "Tiếng Hàn". */
+internal fun localizedLanguageName(language: String): String {
+    val code = normalizeLanguageCode(language)?.takeIf { it.length == 2 } ?: return language
+    val name = Locale.forLanguageTag(code).getDisplayLanguage(Locale.getDefault())
+    return name.takeIf { it.isNotBlank() && !it.equals(code, ignoreCase = true) } ?: language
+}
+
 /** Best-effort mapping from country name/code to ISO 639-1 primary language. */
 internal fun countryToLanguageCode(country: String?): String? {
     val normalized = country?.trim()?.lowercase()?.takeIf { it.isNotBlank() } ?: return null
@@ -203,7 +211,13 @@ private val COUNTRY_TO_LANGUAGE_MAP = mapOf(
     "canada" to "en", "new zealand" to "en", "ireland" to "en",
     "us" to "en", "gb" to "en", "uk" to "en", "usa" to "en",
     "gbr" to "en", "aus" to "en", "can" to "en", "nzl" to "en",
-    "irl" to "en"
+    "irl" to "en",
+    // Vietnamese names, as sent by the Vietnamese film information addon
+    "nhật bản" to "ja", "hàn quốc" to "ko", "trung quốc" to "zh", "hồng kông" to "zh", "đài loan" to "zh",
+    "pháp" to "fr", "đức" to "de", "tây đức" to "de", "áo" to "de", "ý" to "it", "tây ban nha" to "es", "mexico" to "es",
+    "bồ đào nha" to "pt", "nga" to "ru", "liên xô" to "ru", "ấn độ" to "hi", "thổ nhĩ kỳ" to "tr", "ba lan" to "pl",
+    "hà lan" to "nl", "thụy điển" to "sv", "na uy" to "no", "đan mạch" to "da", "phần lan" to "fi", "thái lan" to "th",
+    "séc" to "cs", "hy lạp" to "el", "việt nam" to "vi", "anh" to "en", "mỹ" to "en", "úc" to "en"
 )
 
 @Immutable

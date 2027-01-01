@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../src/worker.js';
 
-function setup({ films = 2, key = 'abc', broken = false, logo = false } = {}) {
+function setup({ films = 2, key = 'abc', broken = false, logo = false, ai = null } = {}) {
   const kv = new Map(); const calls = [];
   globalThis.fetch = async (input) => {
     const url = new URL(input); calls.push(url.pathname);
@@ -15,7 +15,7 @@ function setup({ films = 2, key = 'abc', broken = false, logo = false } = {}) {
     if (url.pathname.endsWith('/tt2')) return Response.json({ movie_results: [{ title: '원제', original_title: '원제', original_language: 'ko' }] });
     return Response.json({ movie_results: [{ title: 'Vút Bay', original_title: 'Up', original_language: 'en' }] });
   };
-  const env = { TMDB_API_KEY: key, PHU_DE: { get: async (k) => kv.get(k) ?? null, put: async (k, v) => void kv.set(k, v) } };
+  const env = { TMDB_API_KEY: key, ...(ai && { AI: { run: ai } }), PHU_DE: { get: async (k) => kv.get(k) ?? null, put: async (k, v) => void kv.set(k, v) } };
   const get = async (path) => { const r = await worker.fetch(new Request('https://w.dev' + path), env, { waitUntil() {} }); return { r, body: await r.json() }; };
   return { get, calls, kv };
 }
@@ -66,4 +66,23 @@ test('trang chi tiết dùng tên Việt', async () => {
 test('có logo tiếng Việt thì dùng logo đó', async () => {
   const { meta } = (await setup({ logo: true }).get('/phim/meta/movie/tt1.json')).body;
   assert.equal(meta.logo, 'https://image.tmdb.org/t/p/w500/vi.png');
+});
+
+test('phim chưa có tên Việt được AI dịch tên, bỏ logo cũ, chỉ dịch một lần', async () => {
+  let asked = 0;
+  const ai = async (model, { messages }) => { asked++; assert.ok(messages[0].content.includes('0|Film 2|')); return { response: '0|"Phim Hai"' }; };
+  const { get } = setup({ ai });
+  const { body, r } = await get('/ten-viet/catalog/movie/top.json');
+  assert.deepEqual(body.metas.map((m) => [m.name, m.logo]), [['Vút Bay', undefined], ['Phim Hai', undefined]]);
+  assert.equal(r.headers.get('cache-control'), 'max-age=3600');
+  await get('/ten-viet/catalog/movie/top.json');
+  assert.equal(asked, 1);
+});
+
+test('AI giữ nguyên tên riêng thì không đổi; AI lỗi thì giữ tên cũ và hỏi lại sớm', async () => {
+  const same = await setup({ ai: async () => ({ response: '0|Film 2' }) }).get('/ten-viet/catalog/movie/top.json');
+  assert.deepEqual([same.body.metas[1].name, same.body.metas[1].logo], ['Film 2', 'goc']);
+  const failed = await setup({ ai: async () => { throw new Error('hết hạn mức'); } }).get('/ten-viet/catalog/movie/top.json');
+  assert.equal(failed.body.metas[1].name, 'Film 2');
+  assert.equal(failed.r.headers.get('cache-control'), 'max-age=60');
 });

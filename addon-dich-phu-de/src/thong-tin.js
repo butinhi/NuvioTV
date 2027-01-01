@@ -1,10 +1,10 @@
 // Thông tin phim tiếng Việt: lấy dữ liệu Cinemeta rồi dịch phần giới thiệu, thể loại và tên tập.
 
-import { vietnameseName } from './ten-phim.js';
+import { vietnameseName, aiNames, AI_NAME_WAIT_MS } from './ten-phim.js';
 
 const CINEMETA = 'https://v3-cinemeta.strem.io';
 // AI có sẵn trên Cloudflare, có hạn mức miễn phí riêng nên không đụng tới lượt Gemini của phụ đề.
-const MODELS = ['@cf/google/gemma-4-26b-a4b-it', '@cf/aisingapore/gemma-sea-lion-v4-27b-it', '@cf/meta/llama-4-scout-17b-16e-instruct'];
+export const MODELS = ['@cf/google/gemma-4-26b-a4b-it', '@cf/aisingapore/gemma-sea-lion-v4-27b-it', '@cf/meta/llama-4-scout-17b-16e-instruct'];
 // Màn hình chính của Nuvio chỉ chờ 6 giây, tính cả thời gian mạng.
 const STORY_WAIT_MS = 4500;
 // Mô hình chính thường mất 1-2 giây nhưng có lúc hơn 10 giây: quá mốc này thì gọi thêm mô hình kế.
@@ -56,6 +56,15 @@ export async function vietnameseMeta(type, id, env, ctx, askGemini, { episodes =
     // Mùa chính trước, tập đặc biệt (mùa 0) sau cùng.
     .sort((a, b) => (a.season || 999) - (b.season || 999) || (a.episode || 0) - (b.episode || 0));
 
+  // Phim chưa có tên Việt chính thức thì để AI dịch tên.
+  let named = Boolean(vietnamese.name);
+  const nameJob = named ? null : aiNames([{ id, name: meta.name, story }], env).then((names) => {
+    if (!(id in names)) return;
+    named = true;
+    if (names[id]) vietnamese.name = names[id];
+  }).catch((error) => console.warn(id, String(error)));
+  if (nameJob) ctx.waitUntil(nameJob);
+
   let storyJob = Promise.resolve();
   let polish = Promise.resolve();
   if (needsStory) {
@@ -91,7 +100,8 @@ export async function vietnameseMeta(type, id, env, ctx, askGemini, { episodes =
     }));
   }
   // Chỉ chờ phần giới thiệu; tên tập dịch nền và có ở lần mở sau.
-  await Promise.race([storyJob.catch(() => {}), new Promise((resolve) => setTimeout(resolve, STORY_WAIT_MS))]);
+  const limit = (job, ms) => Promise.race([job, new Promise((resolve) => setTimeout(resolve, ms))]);
+  await Promise.all([limit(storyJob.catch(() => {}), STORY_WAIT_MS), limit(nameJob, AI_NAME_WAIT_MS)]);
 
   applyTranslation(meta, saved, story);
   // Đổi tên sau cùng: lời nhắc dịch ở trên cần tên gốc.
@@ -101,16 +111,22 @@ export async function vietnameseMeta(type, id, env, ctx, askGemini, { episodes =
     if (vietnamese.logo) meta.logo = vietnamese.logo;
     else delete meta.logo;
   }
-  return { meta, translated: !story || saved.source === story, complete: (!story || saved.source === story) && !waiting.length };
+  return { meta, translated: !story || saved.source === story, complete: named && (!story || saved.source === story) && !waiting.length };
 }
 
 function applyTranslation(meta, saved, story) {
   if (saved.description && saved.source === story) meta.description = saved.description;
   if (meta.country) meta.country = String(meta.country).split(/,\s*/).map((c) => COUNTRIES[c] || c).join(', ');
+  // Giữ nguyên meta.language: Nuvio dùng nó để nhận ra tiếng gốc của phim.
+  // Các trạng thái khác Nuvio tự dịch.
+  if (meta.status === 'Upcoming') meta.status = 'Sắp chiếu';
   if (typeof meta.awards === 'string') meta.awards = awards(meta.awards);
   for (const field of ['genres', 'genre']) if (Array.isArray(meta[field])) meta[field] = meta[field].map(genre);
   for (const link of meta.links || []) if (link.category === 'Genres') link.name = genre(link.name);
   for (const video of meta.videos || []) {
+    for (const field of ['name', 'title']) {
+      if (video[field]) video[field] = String(video[field]).replace(/^Episode (\d+)$/i, 'Tập $1');
+    }
     const done = saved.episodes[video.id];
     if (!done) continue;
     if (done[0]) {
@@ -215,7 +231,7 @@ async function askModel(env, model, prompt) {
 }
 
 /** Chờ hết thời gian, hoặc dừng chờ ngay khi việc kia thất bại. */
-function pause(ms, job) {
+export function pause(ms, job) {
   return new Promise((resolve) => {
     const timer = setTimeout(resolve, ms);
     job.catch(() => { clearTimeout(timer); resolve(); });
@@ -259,7 +275,7 @@ export async function checkMetaAi(env) {
   return results;
 }
 
-async function runModel(env, model, prompt) {
+export async function runModel(env, model, prompt) {
   const result = await env.AI.run(model, {
     messages: [{ role: 'user', content: prompt }],
     max_tokens: 3000,
