@@ -13,6 +13,7 @@ import com.nuvio.tv.data.mediaserver.messageRes
 import com.nuvio.tv.data.mediaserver.serverFailure
 import com.nuvio.tv.data.local.LayoutPreferenceDataStore
 import com.nuvio.tv.data.remote.api.AddonApi
+import com.nuvio.tv.data.remote.dto.CatalogResponseDto
 import com.nuvio.tv.domain.model.CatalogRow
 import com.nuvio.tv.domain.model.ContentType
 import com.nuvio.tv.domain.repository.CatalogRepository
@@ -35,6 +36,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -72,6 +74,9 @@ class CatalogRepositoryImpl(
         private const val PREFETCH_TTL_MS = 30_000L
         private const val IN_FLIGHT_PREFETCH_MAX_AGE_MS = PREFETCH_TTL_MS * 2L
         private const val MAX_PREFETCH_CONCURRENCY = 3
+        private const val CINEMETA_CATALOG = "https://v3-cinemeta.strem.io/catalog/"
+        private const val VIETNAMESE_CATALOG = "https://nuviotv.18120.workers.dev/ten-viet/catalog/"
+        private const val VIETNAMESE_CATALOG_TIMEOUT_MS = 6_000L
     }
 
     private class PrefetchedCatalogEntry(
@@ -322,7 +327,7 @@ class CatalogRepositoryImpl(
             "Fetching catalog addonId=$addonId addonName=$addonName type=$type catalogId=$catalogId skip=$skip skipStep=$skipStep supportsSkip=$supportsSkip url=$url"
         )
 
-        return when (val result = safeApiCall(context) { api.getCatalog(url) }) {
+        return when (val result = fetchVietnameseCatalog(url) ?: safeApiCall(context) { api.getCatalog(url) }) {
             is NetworkResult.Success -> {
                 val rawItemCount = result.data.metas.size
                 val posterPattern = layoutPreferenceDataStore.customPosterUrlPattern
@@ -368,6 +373,16 @@ class CatalogRepositoryImpl(
             }
             NetworkResult.Loading -> NetworkResult.Loading
         }
+    }
+
+    /** Cinemeta lists with Vietnamese film names; null means the original list should be used. */
+    private suspend fun fetchVietnameseCatalog(url: String): NetworkResult<CatalogResponseDto>? {
+        if (!url.startsWith(CINEMETA_CATALOG)) return null
+        val vietnameseUrl = VIETNAMESE_CATALOG + url.removePrefix(CINEMETA_CATALOG)
+        val result = withTimeoutOrNull(VIETNAMESE_CATALOG_TIMEOUT_MS) {
+            safeApiCall(context) { api.getCatalog(vietnameseUrl) }
+        }
+        return result as? NetworkResult.Success<CatalogResponseDto>
     }
 
     private fun buildCatalogUrl(

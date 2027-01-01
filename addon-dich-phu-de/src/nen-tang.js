@@ -95,7 +95,7 @@ function readableName(item, english) {
   return english.title || english.name || name;
 }
 
-async function tmdb(path, env, params = {}) {
+export async function tmdb(path, env, params = {}) {
   const key = (env.TMDB_API_KEY || '').trim();
   if (!key) throw new Error('chưa nhập TMDB_API_KEY trên Cloudflare');
   const url = new URL(TMDB + path);

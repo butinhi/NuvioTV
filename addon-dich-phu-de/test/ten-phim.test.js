@@ -1,0 +1,61 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import worker from '../src/worker.js';
+
+function setup({ films = 2, key = 'abc', broken = false } = {}) {
+  const kv = new Map(); const calls = [];
+  globalThis.fetch = async (input) => {
+    const url = new URL(input); calls.push(url.pathname);
+    if (url.hostname.includes('cinemeta')) {
+      if (broken) return new Response('', { status: 500 });
+      if (url.pathname.startsWith('/meta/')) return Response.json({ meta: { id: 'tt1', type: 'movie', name: 'Up' } });
+      return Response.json({ metas: Array.from({ length: films }, (_, i) => ({ id: `tt${i + 1}`, type: 'movie', name: `Film ${i + 1}` })), hasMore: true });
+    }
+    if (url.pathname.endsWith('/tt2')) return Response.json({ movie_results: [{ title: '원제', original_title: '원제', original_language: 'ko' }] });
+    return Response.json({ movie_results: [{ title: 'Vút Bay', original_title: 'Up', original_language: 'en' }] });
+  };
+  const env = { TMDB_API_KEY: key, PHU_DE: { get: async (k) => kv.get(k) ?? null, put: async (k, v) => void kv.set(k, v) } };
+  const get = async (path) => { const r = await worker.fetch(new Request('https://w.dev' + path), env, { waitUntil() {} }); return { r, body: await r.json() }; };
+  return { get, calls, kv };
+}
+
+test('danh sách có tên Việt, phim chưa có tên Việt giữ tên cũ, lần sau dùng bản lưu', async () => {
+  const { get, calls } = setup();
+  const { body, r } = await get('/ten-viet/catalog/movie/top/skip=50.json');
+  assert.deepEqual(body.metas.map((m) => m.name), ['Vút Bay', 'Film 2']);
+  assert.equal(body.hasMore, true);
+  assert.equal(calls[0], '/catalog/movie/top/skip=50.json');
+  assert.equal(r.headers.get('cache-control'), 'max-age=3600');
+  const before = calls.length;
+  assert.equal((await get('/ten-viet/catalog/movie/top/skip=50.json')).body.metas[0].name, 'Vút Bay');
+  assert.equal(calls.length, before + 1);
+});
+
+test('danh sách dài tra tên dần, không vượt hạn mức Cloudflare', async () => {
+  const { get, calls } = setup({ films: 60 });
+  assert.equal((await get('/ten-viet/catalog/movie/top.json')).r.headers.get('cache-control'), 'max-age=60');
+  assert.ok(calls.length <= 50);
+  const second = await get('/ten-viet/catalog/movie/top.json');
+  assert.equal(second.body.metas[59].name, 'Vút Bay');
+  assert.equal(second.r.headers.get('cache-control'), 'max-age=3600');
+});
+
+test('tìm kiếm không lưu; từ khoá có dấu giữ nguyên', async () => {
+  const { get, calls, kv } = setup();
+  await get('/ten-viet/catalog/movie/top/search=l%C3%A0ng%20qu%C3%AA.json');
+  assert.equal(calls[0], '/catalog/movie/top/search=l%C3%A0ng%20qu%C3%AA.json');
+  assert.equal(kv.size, 0);
+});
+
+test('thiếu khoá thì giữ tên gốc, Cinemeta lỗi thì báo lỗi để app dùng danh sách gốc', async () => {
+  assert.equal((await setup({ key: '' }).get('/ten-viet/catalog/movie/top.json')).body.metas[0].name, 'Film 1');
+  assert.equal((await setup({ broken: true }).get('/ten-viet/catalog/movie/top.json')).r.status, 502);
+});
+
+test('trang chi tiết dùng tên Việt', async () => {
+  const { get, calls } = setup();
+  assert.equal((await get('/phim/meta/movie/tt1.json')).body.meta.name, 'Vút Bay');
+  const before = calls.length;
+  await get('/phim/meta/movie/tt1.json');
+  assert.equal(calls.length, before + 1);
+});

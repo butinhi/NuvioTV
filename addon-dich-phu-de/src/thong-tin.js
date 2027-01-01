@@ -1,5 +1,7 @@
 // Thông tin phim tiếng Việt: lấy dữ liệu Cinemeta rồi dịch phần giới thiệu, thể loại và tên tập.
 
+import { vietnameseName } from './ten-phim.js';
+
 const CINEMETA = 'https://v3-cinemeta.strem.io';
 // AI có sẵn trên Cloudflare, có hạn mức miễn phí riêng nên không đụng tới lượt Gemini của phụ đề.
 const MODELS = ['@cf/google/gemma-4-26b-a4b-it', '@cf/aisingapore/gemma-sea-lion-v4-27b-it', '@cf/meta/llama-4-scout-17b-16e-instruct'];
@@ -36,9 +38,10 @@ export function metaManifest() {
 /** Trả về { meta, complete }. Dịch lỗi thì vẫn trả bản gốc để phim luôn mở được. */
 export async function vietnameseMeta(type, id, env, ctx, askGemini, { episodes = true } = {}) {
   const key = 'meta3:' + id;
-  const [response, savedText] = await Promise.all([
+  const [response, savedText, name] = await Promise.all([
     fetch(`${CINEMETA}/meta/${type}/${encodeURIComponent(id)}.json`),
     env.PHU_DE ? env.PHU_DE.get(key) : null,
+    vietnameseName(type, id, env),
   ]);
   if (!response.ok) return null;
   const meta = (await response.json()).meta;
@@ -91,6 +94,8 @@ export async function vietnameseMeta(type, id, env, ctx, askGemini, { episodes =
   await Promise.race([storyJob.catch(() => {}), new Promise((resolve) => setTimeout(resolve, STORY_WAIT_MS))]);
 
   applyTranslation(meta, saved, story);
+  // Đổi tên sau cùng: lời nhắc dịch ở trên cần tên gốc.
+  if (name) meta.name = name;
   return { meta, translated: !story || saved.source === story, complete: (!story || saved.source === story) && !waiting.length };
 }
 

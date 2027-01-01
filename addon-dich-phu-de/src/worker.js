@@ -2,6 +2,7 @@
 // Đường dẫn /phim là addon thứ hai: thông tin phim tiếng Việt. /nen-tang là addon thứ ba: phim mới theo nền tảng.
 
 import { metaManifest, vietnameseMeta, checkMetaAi, translatePopular } from './thong-tin.js';
+import { vietnameseCatalog } from './ten-phim.js';
 import { platformManifest, platformCatalog, checkPlatforms } from './nen-tang.js';
 
 const UPSTREAM = 'https://opensubtitles-v3.strem.io';
@@ -41,6 +42,13 @@ export default {
         if (!result) return json({ meta: null }, 404);
         // Chưa dịch đủ thì cho app hỏi lại sớm.
         return json({ meta: result.meta }, 200, { 'cache-control': `max-age=${result.complete ? 86400 : 60}` });
+      }
+      // App lấy danh sách Cinemeta qua đây để có tên phim tiếng Việt.
+      const named = url.pathname.match(/^\/ten-viet\/catalog\/(movie|series)\/([^?]+)\.json$/);
+      if (named) {
+        const result = await vietnameseCatalog(named[1], named[2], env);
+        if (!result) return json({ metas: [] }, 502);
+        return json(result.body, 200, { 'cache-control': `max-age=${result.complete ? 3600 : 60}` });
       }
       if (path === '/nen-tang/manifest.json') return json(platformManifest());
       const list = path.match(/^\/nen-tang\/catalog\/(movie|series)\/([a-z-]+)(?:\/([^/]+))?\.json$/);
