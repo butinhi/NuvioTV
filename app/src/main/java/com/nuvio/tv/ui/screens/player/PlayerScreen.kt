@@ -1233,6 +1233,7 @@ fun PlayerScreen(
                             useLibass = uiState.useLibass,
                             libassRenderMode = uiState.libassRenderMode,
                             libassOverlayHidden = postPlayRecommendationState.isVisible,
+                            subtitlesHidden = uiState.subtitlesHiddenByNarration,
                             letterboxMaskEnabled = !(transparentLetterbox && playerSurfaceIsFullscreen),
                             subtitleStyle = renderedSubtitleStyle,
                             subtitleTextSizePx = subtitleTextSizePx,
@@ -1245,7 +1246,7 @@ fun PlayerScreen(
                     }
                 }
 
-                if (!postPlayRecommendationState.isVisible) {
+                if (!postPlayRecommendationState.isVisible && !uiState.subtitlesHiddenByNarration) {
                     StyledSubtitleOverlayHost(
                         viewModel = viewModel,
                         style = renderedSubtitleStyle,
@@ -2287,6 +2288,7 @@ private fun ExoPlayerSurface(
     useLibass: Boolean,
     libassRenderMode: LibassRenderMode,
     libassOverlayHidden: Boolean,
+    subtitlesHidden: Boolean,
     letterboxMaskEnabled: Boolean,
     subtitleStyle: SubtitleStyleSettings,
     subtitleTextSizePx: Float,
@@ -2332,6 +2334,7 @@ private fun ExoPlayerSurface(
             it.syncLetterboxMask(
                 letterboxMaskEnabled && useLibass && libassRenderMode == LibassRenderMode.OVERLAY
             )
+            it.subtitleView?.alpha = if (subtitlesHidden) 0f else 1f
             latestBindSubtitleView(it.subtitleView)
         }
     )

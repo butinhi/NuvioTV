@@ -76,6 +76,7 @@ import com.nuvio.tv.domain.model.stableItemKeys
 import com.nuvio.tv.domain.model.PLACEHOLDER_IMAGE_URL
 import com.nuvio.tv.domain.model.PosterShape
 import com.nuvio.tv.ui.util.formatAddonTypeLabel
+import com.nuvio.tv.ui.util.localizedCatalogName
 import com.nuvio.tv.ui.util.localizedContentType
 import com.nuvio.tv.ui.util.contentTextDirection
 import androidx.compose.ui.platform.LocalContext
@@ -274,7 +275,7 @@ fun CatalogRowSection(
         localizedContentType(catalogContext, raw)
     }
     val catalogTitle = remember(catalogRow.catalogName, typeLabel, showCatalogTypeSuffix) {
-        val formattedName = catalogRow.catalogName.replaceFirstChar { it.uppercase() }
+        val formattedName = localizedCatalogName(catalogContext, catalogRow.catalogName).replaceFirstChar { it.uppercase() }
         if (formattedName.isBlank()) ""
         else if (showCatalogTypeSuffix && typeLabel.isNotEmpty()) "$formattedName - $typeLabel" else formattedName
     }

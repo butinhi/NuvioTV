@@ -2344,6 +2344,15 @@ fun PlayerRuntimeController.onEvent(
             val ass = _uiState.value.isAssSubtitleStyleActive
             scope.launch { playerSettingsDataStore.setSubtitleShadowSize(event.size, ass = ass) }
         }
+        is PlayerEvent.OnSetNarrationHideSubtitles -> {
+            scope.launch { playerSettingsDataStore.setNarrationHideSubtitles(event.enabled) }
+        }
+        is PlayerEvent.OnSetNarrationFilmVolume -> {
+            scope.launch { playerSettingsDataStore.setSubtitleNarrationFilmVolume(event.percent) }
+        }
+        is PlayerEvent.OnSetSubtitleNarration -> {
+            scope.launch { playerSettingsDataStore.setSubtitleNarrationEnabled(event.enabled) }
+        }
         is PlayerEvent.OnSetSubtitleCustomizeAss -> {
             scope.launch { playerSettingsDataStore.setSubtitleCustomizeAss(event.enabled) }
         }

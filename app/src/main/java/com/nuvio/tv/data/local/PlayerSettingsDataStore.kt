@@ -146,6 +146,9 @@ private fun isSubtitleLanguageChoice(language: String?): Boolean {
     return normalized != "none" && normalized != SUBTITLE_LANGUAGE_FORCED
 }
 
+private const val NARRATION_FILM_VOLUME_DEFAULT = 50
+private const val NARRATION_FILM_VOLUME_MIN = 10
+
 /**
  * Data class representing subtitle style settings
  */
@@ -156,6 +159,9 @@ data class SubtitleStyleSettings(
     val useForcedSubtitles: Boolean = true,
     val showOnlyPreferredLanguages: Boolean = false,
     val stripSdh: Boolean = true,
+    val narrationEnabled: Boolean = false,
+    val narrationHideSubtitles: Boolean = false,
+    val narrationFilmVolume: Int = NARRATION_FILM_VOLUME_DEFAULT, // Percentage (10-100)
     val size: Int = 120, // Percentage (50-200)
     val verticalOffset: Int = 5, // Percentage from bottom (-20 to 50)
     val bold: Boolean = false,
@@ -793,6 +799,9 @@ class PlayerSettingsDataStore @Inject constructor(
     private val subtitleUseForcedSubtitlesKey = booleanPreferencesKey("subtitle_use_forced_subtitles")
     private val subtitleShowOnlyPreferredLanguagesKey = booleanPreferencesKey("subtitle_show_only_preferred_languages")
     private val subtitleStripSdhKey = booleanPreferencesKey("subtitle_strip_sdh")
+    private val subtitleNarrationHideTextKey = booleanPreferencesKey("subtitle_narration_hide_text")
+    private val subtitleNarrationFilmVolumeKey = intPreferencesKey("subtitle_narration_film_volume")
+    private val subtitleNarrationKey = booleanPreferencesKey("subtitle_narration_enabled")
     private val subtitleSizeKey = intPreferencesKey("subtitle_size")
     private val subtitleVerticalOffsetKey = intPreferencesKey("subtitle_vertical_offset")
     private val subtitleBoldKey = booleanPreferencesKey("subtitle_bold")
@@ -1273,6 +1282,10 @@ class PlayerSettingsDataStore @Inject constructor(
                             prefs[subtitleSecondaryLanguageKey]?.let(::normalizeSelectableLanguageCode) == SUBTITLE_LANGUAGE_FORCED,
                         showOnlyPreferredLanguages = prefs[subtitleShowOnlyPreferredLanguagesKey] ?: false,
                         stripSdh = prefs[subtitleStripSdhKey] ?: false,
+                        narrationEnabled = prefs[subtitleNarrationKey] ?: false,
+                        narrationHideSubtitles = prefs[subtitleNarrationHideTextKey] ?: false,
+                        narrationFilmVolume = (prefs[subtitleNarrationFilmVolumeKey] ?: NARRATION_FILM_VOLUME_DEFAULT)
+                            .coerceIn(NARRATION_FILM_VOLUME_MIN, 100),
                         size = prefs[subtitleSizeKey] ?: 100,
                         verticalOffset = prefs[subtitleVerticalOffsetKey] ?: 5,
                         bold = prefs[subtitleBoldKey] ?: false,
@@ -2061,6 +2074,18 @@ class PlayerSettingsDataStore @Inject constructor(
                 (isSubtitleLanguageChoice(prefs[subtitlePreferredLanguageKey] ?: SubtitleLanguageOption.DEVICE) ||
                     isSubtitleLanguageChoice(prefs[subtitleSecondaryLanguageKey]))
         }
+    }
+
+    suspend fun setNarrationHideSubtitles(enabled: Boolean) {
+        store().edit { it[subtitleNarrationHideTextKey] = enabled }
+    }
+
+    suspend fun setSubtitleNarrationFilmVolume(percent: Int) {
+        store().edit { it[subtitleNarrationFilmVolumeKey] = percent.coerceIn(NARRATION_FILM_VOLUME_MIN, 100) }
+    }
+
+    suspend fun setSubtitleNarrationEnabled(enabled: Boolean) {
+        store().edit { it[subtitleNarrationKey] = enabled }
     }
 
     suspend fun setSubtitleStripSdh(enabled: Boolean) {

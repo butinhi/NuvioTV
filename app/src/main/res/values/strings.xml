@@ -973,6 +973,12 @@
     <string name="sub_show_only_preferred_languages">Show Only Preferred Languages</string>
     <string name="sub_show_only_preferred_languages_desc">Hide all other subtitles languages from selection list</string>
     <string name="sub_show_only_preferred_languages_needs_language">Choose a preferred or secondary subtitle language first</string>
+    <string name="sub_narration">Vietnamese narration</string>
+    <string name="sub_narration_film_volume">Film volume during narration</string>
+    <string name="sub_narration_hide_text">Hide subtitles during narration</string>
+    <string name="sub_narration_hide_text_desc">Keep only the voice; subtitles in other languages stay visible</string>
+    <string name="sub_narration_desc">Read Vietnamese subtitles aloud with the film sound kept lower</string>
+    <string name="sub_narration_no_voice">No Vietnamese voice found. Install one in the TV text-to-speech settings.</string>
     <string name="sub_strip_sdh">Strip SDH subtitles</string>
     <string name="sub_strip_sdh_desc">Hide sound descriptions and speaker labels from text subtitles</string>
     <string name="sub_organization">Subtitle Organization</string>
@@ -2259,6 +2265,13 @@
     <string name="library_watched_filter_all">All</string>
     <string name="library_watched_filter_watched">Watched</string>
     <string name="library_watched_filter_unwatched">Unwatched</string>
+    <string name="catalog_name_popular">Popular</string>
+    <string name="catalog_name_featured">Featured</string>
+    <string name="catalog_name_new">New</string>
+    <string name="catalog_name_trending">Trending</string>
+    <string name="catalog_name_top_rated">Top Rated</string>
+    <string name="catalog_name_latest">Latest</string>
+    <string name="catalog_name_recommended">Recommended</string>
     <string name="genre_action">Action</string>
     <string name="genre_adventure">Adventure</string>
     <string name="genre_animation">Animation</string>

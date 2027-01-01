@@ -933,6 +933,53 @@ private fun SubtitleStyleRail(
                     }
                 }
             }
+            item {
+                OverlaySectionCard(
+                    title = stringResource(R.string.sub_narration)
+                ) {
+                    ToggleChip(
+                        label = if (subtitleStyle.narrationEnabled) stringResource(R.string.subtitle_style_on) else stringResource(R.string.subtitle_style_off),
+                        isEnabled = subtitleStyle.narrationEnabled,
+                        onMoveLeft = onMoveLeft,
+                        focusRequester = focusRequesters[StyleFocusKey.Narration],
+                        focusKey = StyleFocusKey.Narration,
+                        onFocused = onStyleFocused,
+                        onClick = { onEvent(PlayerEvent.OnSetSubtitleNarration(!subtitleStyle.narrationEnabled)) }
+                    )
+                }
+            }
+            item {
+                OverlaySectionCard(
+                    title = stringResource(R.string.sub_narration_film_volume)
+                ) {
+                    StepperRow(
+                        value = "${subtitleStyle.narrationFilmVolume}%",
+                        onDecrease = { onEvent(PlayerEvent.OnSetNarrationFilmVolume(subtitleStyle.narrationFilmVolume - 10)) },
+                        onIncrease = { onEvent(PlayerEvent.OnSetNarrationFilmVolume(subtitleStyle.narrationFilmVolume + 10)) },
+                        onMoveLeft = onMoveLeft,
+                        decrementFocusRequester = focusRequesters[StyleFocusKey.NarrationVolumeDecrease],
+                        incrementFocusRequester = focusRequesters[StyleFocusKey.NarrationVolumeIncrease],
+                        decrementFocusKey = StyleFocusKey.NarrationVolumeDecrease,
+                        incrementFocusKey = StyleFocusKey.NarrationVolumeIncrease,
+                        onFocusChanged = onStyleFocused
+                    )
+                }
+            }
+            item {
+                OverlaySectionCard(
+                    title = stringResource(R.string.sub_narration_hide_text)
+                ) {
+                    ToggleChip(
+                        label = if (subtitleStyle.narrationHideSubtitles) stringResource(R.string.subtitle_style_on) else stringResource(R.string.subtitle_style_off),
+                        isEnabled = subtitleStyle.narrationHideSubtitles,
+                        onMoveLeft = onMoveLeft,
+                        focusRequester = focusRequesters[StyleFocusKey.NarrationHideText],
+                        focusKey = StyleFocusKey.NarrationHideText,
+                        onFocused = onStyleFocused,
+                        onClick = { onEvent(PlayerEvent.OnSetNarrationHideSubtitles(!subtitleStyle.narrationHideSubtitles)) }
+                    )
+                }
+            }
             if (supportsAssStyleCustomization) {
                 item {
                     OverlaySectionCard(
@@ -1868,6 +1915,10 @@ private fun overlaySwatchColorLabel(color: Color): String {
 
 internal object StyleFocusKey {
     const val CustomizeAss = "customize_ass"
+    const val Narration = "narration"
+    const val NarrationHideText = "narration_hide_text"
+    const val NarrationVolumeDecrease = "narration_volume_decrease"
+    const val NarrationVolumeIncrease = "narration_volume_increase"
     const val FontSizeDecrease = "font_size_decrease"
     const val FontSizeIncrease = "font_size_increase"
     const val Bold = "bold"
@@ -1902,26 +1953,36 @@ private enum class OverlayFocusRail {
     STYLE
 }
 
+private fun String.isNarrationVolumeFocusKey(): Boolean =
+    this == StyleFocusKey.NarrationVolumeDecrease || this == StyleFocusKey.NarrationVolumeIncrease
+
 private fun String.isHdrBrightnessFocusKey(): Boolean =
     this == StyleFocusKey.HdrBrightnessDecrease || this == StyleFocusKey.HdrBrightnessIncrease
 
 private fun String.isAssAlwaysEnabledFocusKey(supportsAssStyleCustomization: Boolean): Boolean =
     this == StyleFocusKey.DelaySet ||
+        this == StyleFocusKey.Narration ||
+        this == StyleFocusKey.NarrationHideText ||
+        this.isNarrationVolumeFocusKey() ||
         this == StyleFocusKey.FontSizeDecrease ||
         this == StyleFocusKey.FontSizeIncrease ||
         (supportsAssStyleCustomization && this == StyleFocusKey.CustomizeAss)
 
-/** Optional ASS toggle sits after delay, and HDR brightness sits right after opacity. */
+/** Narration, its film volume and its hide-text toggle sit after delay, the optional ASS toggle follows it, and HDR brightness sits right after opacity. */
 private fun styleListIndexForFocusKey(
     focusKey: String,
     hasHdrBrightnessItem: Boolean,
     hasCustomizeAssItem: Boolean
 ): Int {
     if (focusKey == StyleFocusKey.DelaySet) return 0
-    if (focusKey == StyleFocusKey.CustomizeAss) return if (hasCustomizeAssItem) 1 else 0
-    val customizeOffset = if (hasCustomizeAssItem) 1 else 0
+    if (focusKey == StyleFocusKey.CustomizeAss) return if (hasCustomizeAssItem) 4 else 0
+    if (focusKey == StyleFocusKey.Narration) return 1
+    if (focusKey.isNarrationVolumeFocusKey()) return 2
+    if (focusKey == StyleFocusKey.NarrationHideText) return 3
+    val customizeOffset = if (hasCustomizeAssItem) 4 else 3
     if (focusKey.isHdrBrightnessFocusKey()) return 6 + customizeOffset
     val index = styleListIndexForFocusKey(focusKey)
+    if (index == 0) return 0
     val hdrOffset = if (hasHdrBrightnessItem && index >= 6) 1 else 0
     return index + customizeOffset + hdrOffset
 }
@@ -1956,6 +2017,10 @@ private fun rememberFocusRequesterMap(keys: List<String>): Map<String, FocusRequ
 private fun rememberStyleFocusRequesters(): Map<String, FocusRequester> {
     return remember {
         listOf(
+            StyleFocusKey.Narration,
+            StyleFocusKey.NarrationHideText,
+            StyleFocusKey.NarrationVolumeDecrease,
+            StyleFocusKey.NarrationVolumeIncrease,
             StyleFocusKey.CustomizeAss,
             StyleFocusKey.FontSizeDecrease,
             StyleFocusKey.FontSizeIncrease,

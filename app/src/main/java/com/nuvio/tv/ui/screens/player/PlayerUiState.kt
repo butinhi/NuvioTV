@@ -144,6 +144,8 @@ data class PlayerUiState(
     val showMoreDialog: Boolean = false,
     // Subtitle style settings
     val subtitleStyle: SubtitleStyleSettings = SubtitleStyleSettings(),
+    /** True while narration reads the selected subtitle and the user wants its text hidden. */
+    val subtitlesHiddenByNarration: Boolean = false,
     val assSubtitleStyle: SubtitleStyleSettings = SubtitleStyleSettings(size = SubtitleStyleSettings.ASS_SIZE_DEFAULT),
     // Current video is HDR10/HDR10+/HLG/Dolby Vision; selects the HDR subtitle style when enabled
     val isHdrVideo: Boolean = false,
@@ -446,6 +448,9 @@ sealed class PlayerEvent {
     data class OnSetSubtitleShadowEnabled(val enabled: Boolean) : PlayerEvent()
     data class OnSetSubtitleShadowOpacity(val opacity: Int) : PlayerEvent()
     data class OnSetSubtitleShadowSize(val size: Int) : PlayerEvent()
+    data class OnSetNarrationHideSubtitles(val enabled: Boolean) : PlayerEvent()
+    data class OnSetNarrationFilmVolume(val percent: Int) : PlayerEvent()
+    data class OnSetSubtitleNarration(val enabled: Boolean) : PlayerEvent()
     data class OnSetSubtitleCustomizeAss(val enabled: Boolean) : PlayerEvent()
     data object OnResetSubtitleDefaults : PlayerEvent()
     data object OnToggleAspectRatio : PlayerEvent()

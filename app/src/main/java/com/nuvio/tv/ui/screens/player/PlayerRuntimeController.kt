@@ -691,6 +691,11 @@ class PlayerRuntimeController(
     internal var ffmpegAudioRenderer: FfmpegAudioRenderer? = null
     internal var mpvView: NuvioMpvSurfaceView? = null
     internal val subtitleCueTracker = SubtitleCueTracker()
+    internal var subtitleNarrator: com.nuvio.tv.ui.screens.player.narration.SubtitleNarrator? = null
+    internal var lastNarratedCueVersion: Long = 0L
+    internal val narrationReadsSubtitle = MutableStateFlow(false)
+    internal val narrationVolumeActive = MutableStateFlow(false)
+    internal var narrationVolumeScale: Float = 1f
     internal val styledSubtitles = StyledSubtitlePresenter()
     internal var mpvInitializationInProgress: Boolean = false
     internal var mpvMediaLoadPrepared: Boolean = false
@@ -871,6 +876,7 @@ class PlayerRuntimeController(
         // causing the resume seek to be silently lost when ExoPlayer's STATE_READY
         // fired before the DB read completed.
         observeSubtitleSettings()
+        observeNarration()
         if (contentType.equals("cloud", ignoreCase = true)) {
             initializeCloudPlaybackSequence()
         } else {
@@ -935,6 +941,7 @@ class PlayerRuntimeController(
     }
 
     fun onCleared() {
+        releaseNarrator()
         playerSession.close()
         stopServerPlayback()
         cancelStreamFallback()

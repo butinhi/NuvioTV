@@ -980,7 +980,9 @@ internal fun PlayerRuntimeController.initializePlayer(
                 forceOpticalPassthrough = isForcePassthroughActive,
                 bluetoothForcePcm = isBluetoothAudioOutput,
                 playbackSpeedProvider = { _uiState.value.playbackSpeed },
-                initialForcePcm = hasTriedAudioPcmFallback || isBluetoothAudioOutput,
+                // A bitstream cannot be ducked or mixed with the narration voice.
+                initialForcePcm = hasTriedAudioPcmFallback || isBluetoothAudioOutput ||
+                    playerSettings.subtitleStyle.narrationEnabled,
                 preferSoftwareAudioOnly = isBluetoothAudioOutput,
                 mapDv7ToHevc = mapDv7ToHevcEnabled,
                 isInBackgroundProvider = { isInBackground },

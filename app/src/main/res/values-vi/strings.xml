@@ -973,6 +973,12 @@
     <string name="sub_show_only_preferred_languages">Chỉ hiển thị ngôn ngữ ưu tiên</string>
     <string name="sub_show_only_preferred_languages_desc">Ẩn tất cả ngôn ngữ phụ đề khác khỏi danh sách chọn</string>
     <string name="sub_show_only_preferred_languages_needs_language">Chọn ngôn ngữ phụ đề ưu tiên hoặc thứ hai trước</string>
+    <string name="sub_narration">Thuyết minh tiếng Việt</string>
+    <string name="sub_narration_film_volume">Tiếng phim khi thuyết minh</string>
+    <string name="sub_narration_hide_text">Ẩn phụ đề khi thuyết minh</string>
+    <string name="sub_narration_hide_text_desc">Chỉ nghe giọng đọc, không hiện chữ. Phụ đề tiếng khác vẫn hiện bình thường</string>
+    <string name="sub_narration_desc">Đọc to phụ đề tiếng Việt, tiếng phim giữ đều ở mức nhỏ hơn</string>
+    <string name="sub_narration_no_voice">Chưa có giọng đọc tiếng Việt. Hãy cài giọng trong phần Chuyển văn bản thành giọng nói của TV.</string>
     <string name="sub_strip_sdh">Loại bỏ chú thích phụ đề</string>
     <string name="sub_strip_sdh_desc">Ẩn các mô tả âm thanh và nhãn người nói khỏi văn bản phụ đề.</string>
     <string name="sub_organization">Sắp xếp phụ đề</string>
@@ -2246,6 +2252,13 @@
     <string name="library_watched_filter_all">Tất cả</string>
     <string name="library_watched_filter_watched">Đã xem</string>
     <string name="library_watched_filter_unwatched">Chưa xem</string>
+    <string name="catalog_name_popular">Phổ biến</string>
+    <string name="catalog_name_featured">Nổi bật</string>
+    <string name="catalog_name_new">Mới</string>
+    <string name="catalog_name_trending">Thịnh hành</string>
+    <string name="catalog_name_top_rated">Đánh giá cao</string>
+    <string name="catalog_name_latest">Mới nhất</string>
+    <string name="catalog_name_recommended">Đề xuất</string>
     <string name="genre_action">Hành động</string>
     <string name="genre_adventure">Phiêu lưu</string>
     <string name="genre_animation">Hoạt hình</string>

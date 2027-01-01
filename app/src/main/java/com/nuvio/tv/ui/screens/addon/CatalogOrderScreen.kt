@@ -357,7 +357,7 @@ private fun CatalogOrderCard(
             ) {
                 Column {
                     Text(
-                        text = "${item.catalogName} - ${item.typeLabel.toDisplayTypeLabel()}",
+                        text = "${com.nuvio.tv.ui.util.localizedCatalogName(androidx.compose.ui.platform.LocalContext.current, item.catalogName)} - ${item.typeLabel.toDisplayTypeLabel()}",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = if (item.isDisabled) NuvioTheme.colors.TextSecondary else NuvioTheme.colors.TextPrimary
                     )

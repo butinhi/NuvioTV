@@ -1,0 +1,54 @@
+name: Build Nuvio APK
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      # Same signing key on every build, so a new APK installs over the old one.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: thuyet-minh-debug-keystore-v1
+      - name: Create signing key on first build
+        run: |
+          mkdir -p ~/.android
+          [ -f ~/.android/debug.keystore ] || keytool -genkeypair -keystore ~/.android/debug.keystore \
+            -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 \
+            -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+      - name: Build
+        run: |
+          # The runner sets XDG_CONFIG_HOME, which would make Gradle create a new key elsewhere.
+          export ANDROID_USER_HOME="$HOME/.android"
+          printf 'TRAKT_CLIENT_ID=ci-test\nTRAKT_CLIENT_SECRET=ci-test\n' > local.properties
+          ./gradlew -PprCi=true :app:assembleFullDebug :app:testFullDebugUnitTest --tests '*NarrationTextTest' --stacktrace
+      - name: Check that the APK uses the saved key
+        run: |
+          find "$HOME" -name debug.keystore -not -path '*/proc/*' 2>/dev/null || true
+          saved=$(keytool -list -v -keystore ~/.android/debug.keystore -storepass android | grep -m1 'SHA256:' | tr -d ' :' | sed 's/.*SHA256//' | tr 'A-F' 'a-f')
+          tool=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | tail -1)
+          apk=$("$tool" verify --print-certs app/build/outputs/apk/full/debug/*.apk | grep -m1 'SHA-256 digest' | awk '{print $NF}')
+          echo "saved=$saved"; echo "apk=$apk"
+          [ -n "$saved" ] && [ "$saved" = "$apk" ]
+      - name: Name the APK after the app version
+        run: |
+          version=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' app/build.gradle.kts | head -1)
+          [ -n "$version" ]
+          cp app/build/outputs/apk/full/debug/app-full-debug.apk "$RUNNER_TEMP/Nuvio-$version.apk"
+      # archive: false uploads the APK itself instead of a zip.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: ${{ runner.temp }}/Nuvio-*.apk
+          archive: false
+          if-no-files-found: error

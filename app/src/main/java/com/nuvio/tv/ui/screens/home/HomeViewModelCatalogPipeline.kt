@@ -38,6 +38,7 @@ import com.nuvio.tv.domain.model.PLACEHOLDER_IMAGE_URL
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withPermit
 import com.nuvio.tv.core.util.filterReleasedItems
+import com.nuvio.tv.ui.util.localizedCatalogName
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
@@ -308,7 +309,7 @@ internal suspend fun HomeViewModel.loadAllCatalogsPipeline(
         fun displayTitle(addon: Addon, catalog: CatalogDescriptor): String {
             val key = catalogKey(addonId = addon.id, type = catalog.apiType, catalogId = catalog.id)
             val custom = titlesSnapshot[key]
-            val baseName = if (!custom.isNullOrBlank()) custom else catalog.name
+            val baseName = if (!custom.isNullOrBlank()) custom else localizedCatalogName(appContext, catalog.name)
             val catalogName = baseName.replaceFirstChar { it.uppercase() }
             if (!showTypeSuffix) return catalogName
             val typeLabel = when (catalog.apiType.lowercase()) {
@@ -755,7 +756,8 @@ internal suspend fun HomeViewModel.updateCatalogRowsPipeline() {
         val rawRows = orderedKeys.mapNotNull { key ->
             val row = catalogSnapshot[key] ?: return@mapNotNull null
             val custom = titlesSnapshot[key]
-            if (!custom.isNullOrBlank()) row.copy(catalogName = custom) else row
+            val title = if (!custom.isNullOrBlank()) custom else localizedCatalogName(appContext, row.catalogName)
+            if (title != row.catalogName) row.copy(catalogName = title) else row
         }
         val orderedRows = if (hideUnreleased) {
             val today = LocalDate.now()

@@ -92,6 +92,20 @@ internal fun PlaybackSubtitlesSection(
         onToggle = { onUpdate { setSubtitleStripSdh(!style.stripSdh) } },
         enabled = enabled
     )
+    SettingsToggleRow(
+        title = stringResource(R.string.sub_narration),
+        subtitle = stringResource(R.string.sub_narration_desc),
+        checked = style.narrationEnabled,
+        onToggle = { onUpdate { setSubtitleNarrationEnabled(!style.narrationEnabled) } },
+        enabled = enabled
+    )
+    SettingsToggleRow(
+        title = stringResource(R.string.sub_narration_hide_text),
+        subtitle = stringResource(R.string.sub_narration_hide_text_desc),
+        checked = style.narrationHideSubtitles,
+        onToggle = { onUpdate { setNarrationHideSubtitles(!style.narrationHideSubtitles) } },
+        enabled = enabled && style.narrationEnabled
+    )
 
     SettingsSectionLabel(text = stringResource(R.string.sub_style_label))
     SettingsActionRow(
