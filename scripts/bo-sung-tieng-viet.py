@@ -1,7 +1,9 @@
-"""Bỏ chuỗi bổ sung mà Nuvio gốc đã tự dịch (tránh trùng tên khi build) và liệt kê chuỗi còn tiếng Anh."""
+"""Chuẩn bị tiếng Việt trước khi build: bỏ chuỗi bổ sung mà Nuvio gốc đã tự dịch (tránh trùng tên),
+liệt kê chuỗi còn tiếng Anh và sửa phông chữ bị cắt dấu. Chạy trên bản sao, không cần commit kết quả."""
 import glob
 import os
 import re
+import struct
 import xml.etree.ElementTree as ET
 
 RES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app", "src", "main", "res")
@@ -39,3 +41,24 @@ if summary and missing:
     with open(summary, "a", encoding="utf-8") as file:
         file.write(f"### ℹ️ Còn {len(missing)} chuỗi chưa dịch sang tiếng Việt\n")
         file.writelines(f"- `{name}`: {value}\n" for (_, name), value in list(missing.items())[:60])
+
+
+def raise_font_ascent(path):
+    """Phông Inter khai báo chiều cao dòng thấp hơn chữ Ẩ, Ể, Ổ nên Android cắt mất dấu phía trên."""
+    with open(path, "rb") as file:
+        data = bytearray(file.read())
+    tables = {}
+    for i in range(struct.unpack_from(">H", data, 4)[0]):
+        tag, _, offset, _ = struct.unpack_from(">4sLLL", data, 12 + 16 * i)
+        tables[tag.decode("latin-1")] = offset
+    top = struct.unpack_from(">H", data, tables["OS/2"] + 74)[0]  # usWinAscent: cao bằng chữ cao nhất
+    ascent = struct.unpack_from(">h", data, tables["hhea"] + 4)[0]
+    if top > ascent:
+        struct.pack_into(">h", data, tables["hhea"] + 4, top)
+        struct.pack_into(">h", data, tables["OS/2"] + 68, top)  # sTypoAscender
+        with open(path, "wb") as file:
+            file.write(data)
+    print(os.path.basename(path), "chiều cao dòng:", ascent, "->", max(top, ascent))
+
+
+raise_font_ascent(os.path.join(RES, "font", "inter_variable.ttf"))
