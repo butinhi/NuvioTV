@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Các chuỗi Nuvio gốc chưa dịch. scripts/bo-sung-tieng-viet.py tự bỏ chuỗi nào bản gốc đã dịch. -->
+<resources>
+    <string name="layout_modern_sidebar_blur_none_desc">Thanh bên màu đặc, không làm mờ.</string>
+    <string name="layout_modern_sidebar_blur_dark">Kính tối</string>
+    <string name="layout_modern_sidebar_blur_dark_desc">Làm mờ và làm tối phần trang phía sau thanh bên.</string>
+    <string name="layout_modern_sidebar_blur_light">Kính sáng</string>
+    <string name="layout_modern_sidebar_blur_light_desc">Kính sáng hơn, nhìn thấy trang phía sau rõ hơn.</string>
+    <string name="layout_background_mode">Chế độ nền</string>
+    <string name="layout_background_mode_sub">Chọn cách hiển thị hình ảnh phía sau trang.</string>
+    <string name="layout_background_mode_normal">Bình thường</string>
+    <string name="layout_background_mode_normal_desc">Dùng nền mặc định của ứng dụng.</string>
+    <string name="layout_background_mode_cinematic">Điện ảnh</string>
+    <string name="layout_background_mode_cinematic_desc">Hiện ảnh nền mờ nhẹ phía sau trang.</string>
+    <string name="layout_background_mode_dominant_color">Màu chủ đạo</string>
+    <string name="layout_background_mode_dominant_color_desc">Đổi màu nền trang theo màu chính của ảnh nền.</string>
+</resources>

@@ -153,7 +153,8 @@ data class Stream(
     /**
      * Returns a display name for the stream
      */
-    fun getDisplayName(): String = getDisplayNameOrNull() ?: "Unknown Stream"
+    fun getDisplayName(): String = getDisplayNameOrNull()
+        ?: if (java.util.Locale.getDefault().language == "vi") "Nguồn không tên" else "Unknown Stream"
 
     /**
      * Returns a display description for the stream
