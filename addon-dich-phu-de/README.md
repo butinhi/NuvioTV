@@ -13,3 +13,5 @@ Link addon: `https://<địa-chỉ-worker>/<MAT_KHAU>/manifest.json`. Kiểm tra
 
 `https://<địa-chỉ-worker>/<MAT_KHAU>/phim/manifest.json` dịch phần giới thiệu, thể loại và tên tập (dữ liệu Cinemeta) bằng Workers AI. Đặt addon này **trên** Cinemeta trong Nuvio.
 Không đặt `MAT_KHAU` thì bỏ phần đó khỏi link.
+
+Nhánh chính: `stable`. Mỗi lần đẩy lên nhánh này, Cloudflare tự cài lại hai addon.
