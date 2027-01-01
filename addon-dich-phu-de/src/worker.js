@@ -18,7 +18,7 @@ const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers
 export default {
   parseSrt, // dùng trong bài kiểm tra
   async scheduled(event, env, ctx) {
-    await translatePopular(env, ctx);
+    await Promise.allSettled([translatePopular(env, ctx), warmNames(env, ctx)]);
   },
   async fetch(request, env, ctx) {
     if (request.method === 'OPTIONS') return new Response(null, { headers: CORS });
@@ -70,6 +70,14 @@ export default {
     }
   },
 };
+
+/** Mỗi lần chạy dịch sẵn tên phim của một danh sách trên màn hình chính. */
+async function warmNames(env, ctx) {
+  if (!env.PHU_DE || !(env.TMDB_API_KEY || '').trim()) return;
+  const lists = platformManifest().catalogs.map((c) => () => platformCatalog(c.type, c.id, 0, env, ctx));
+  for (const type of ['movie', 'series']) for (const id of ['top', 'imdbRating']) lists.push(() => vietnameseCatalog(type, id, env, ctx));
+  await lists[Math.floor(Date.now() / 600000) % lists.length]();
+}
 
 function manifest() {
   return {
