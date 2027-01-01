@@ -1,5 +1,7 @@
 package com.nuvio.tv.data.local
 
+import android.content.Context
+import android.util.Log
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -9,7 +11,9 @@ import com.nuvio.tv.core.streams.StreamBadgeGroup
 import com.nuvio.tv.core.streams.StreamBadgeImport
 import com.nuvio.tv.core.streams.StreamBadgePlacement
 import com.nuvio.tv.core.streams.StreamBadgeRules
+import com.nuvio.tv.core.streams.StreamBadgeRulesParser
 import com.nuvio.tv.core.streams.StreamBadgeSettings
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -31,6 +35,7 @@ import javax.inject.Singleton
 
 @Singleton
 class StreamBadgeSettingsDataStore @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val factory: ProfileDataStoreFactory,
     private val profileManager: ProfileManager
 ) {
@@ -43,6 +48,9 @@ class StreamBadgeSettingsDataStore @Inject constructor(
     companion object {
         const val FEATURE = "stream_badge_settings"
         private const val LEGACY_DEBRID_FEATURE = "debrid_settings"
+        private const val DEFAULT_BADGES_ASSET = "badges/fr-badges-frost.json"
+        private const val DEFAULT_BADGES_URL =
+            "https://raw.githubusercontent.com/farizmohd70/FR-Badges/main/badges-frost.json"
     }
 
     private fun store(profileId: Int = profileManager.activeProfileId.value) =
@@ -59,7 +67,21 @@ class StreamBadgeSettingsDataStore @Inject constructor(
     private val playerBadgeSourceKey = stringPreferencesKey("player_badge_source")
     private val legacyDebridStreamBadgeRulesKey = stringPreferencesKey("debrid_stream_badge_rules")
 
+    /** Set once the user removes every badge pack, so the bundled one does not come back. */
+    private val defaultBadgesRemovedKey = booleanPreferencesKey("default_badges_removed")
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Badge pack shipped with the app, used until the user imports or removes one. */
+    private val defaultRules: StreamBadgeRules by lazy {
+        runCatching {
+            val payload = context.assets.open(DEFAULT_BADGES_ASSET).bufferedReader().use { it.readText() }
+            StreamBadgeRules(listOf(StreamBadgeRulesParser.parse(DEFAULT_BADGES_URL, payload))).normalized()
+        }.getOrElse {
+            Log.w("StreamBadgeSettings", "Could not load the bundled badges", it)
+            StreamBadgeRules()
+        }
+    }
 
     // Shared so the badge rules JSON is decoded once per change, not on every
     // read: the stream screens read these settings for each batch of streams.
@@ -67,7 +89,8 @@ class StreamBadgeSettingsDataStore @Inject constructor(
         factory.get(pid, FEATURE).data.onStart { migrateProfile(pid) }
     }.map { prefs ->
         StreamBadgeSettings(
-            rules = parseStreamBadgeRules(prefs[streamBadgeRulesKey]) ?: StreamBadgeRules(),
+            rules = parseStreamBadgeRules(prefs[streamBadgeRulesKey])
+                ?: if (prefs[defaultBadgesRemovedKey] == true) StreamBadgeRules() else defaultRules,
             showFileSizeBadges = prefs[showFileSizeBadgesKey] ?: true,
             showAddonLogo = prefs[showAddonLogoKey] ?: true,
             badgePlacement = prefs[streamBadgePlacementKey].toStreamBadgePlacement(),
@@ -83,6 +106,7 @@ class StreamBadgeSettingsDataStore @Inject constructor(
                 it[streamBadgeRulesKey] = json.encodeToString(normalized)
             } else {
                 it.remove(streamBadgeRulesKey)
+                it[defaultBadgesRemovedKey] = true
             }
         }
     }
@@ -114,6 +138,7 @@ class StreamBadgeSettingsDataStore @Inject constructor(
                 it[streamBadgeRulesKey] = json.encodeToString(normalized)
             } else {
                 it.remove(streamBadgeRulesKey)
+                it[defaultBadgesRemovedKey] = true
             }
             it[showFileSizeBadgesKey] = settings.showFileSizeBadges
             it[showAddonLogoKey] = settings.showAddonLogo
