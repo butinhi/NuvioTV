@@ -15,3 +15,8 @@ Link addon: `https://<địa-chỉ-worker>/<MAT_KHAU>/manifest.json`. Kiểm tra
 Không đặt `MAT_KHAU` thì bỏ phần đó khỏi link.
 
 Nhánh chính: `stable`. Mỗi lần đẩy lên nhánh này, Cloudflare tự cài lại hai addon.
+
+## Phim mới các nền tảng
+
+`/nen-tang/manifest.json`: phim và loạt phim mới trên Netflix, HBO Max, Apple TV+, Disney+, Prime Video. Cần `TMDB_API_KEY`.
+This product uses the TMDB API but is not endorsed or certified by TMDB. Dữ liệu nền tảng do JustWatch cung cấp.

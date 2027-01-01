@@ -1,7 +1,8 @@
 // Addon phụ đề cho Nuvio / Stremio: lấy phụ đề OpenSubtitles và dịch sang tiếng Việt bằng Gemini.
-// Đường dẫn /phim là addon thứ hai: thông tin phim tiếng Việt.
+// Đường dẫn /phim là addon thứ hai: thông tin phim tiếng Việt. /nen-tang là addon thứ ba: phim mới theo nền tảng.
 
 import { metaManifest, vietnameseMeta, checkMetaAi, translatePopular } from './thong-tin.js';
+import { platformManifest, platformCatalog, checkPlatforms } from './nen-tang.js';
 
 const UPSTREAM = 'https://opensubtitles-v3.strem.io';
 // Thử lần lượt: model đầu hết lượt hoặc bị khoá thì sang model sau.
@@ -40,6 +41,17 @@ export default {
         if (!result) return json({ meta: null }, 404);
         // Chưa dịch đủ thì cho app hỏi lại sớm.
         return json({ meta: result.meta }, 200, { 'cache-control': `max-age=${result.complete ? 86400 : 60}` });
+      }
+      if (path === '/nen-tang/manifest.json') return json(platformManifest());
+      const list = path.match(/^\/nen-tang\/catalog\/(movie|series)\/([a-z-]+)(?:\/([^/]+))?\.json$/);
+      if (list) {
+        const skip = Number(new URLSearchParams(list[3] || '').get('skip')) || 0;
+        const metas = await platformCatalog(list[1], list[2], skip, env).catch((e) => {
+          console.error(e);
+          return [];
+        });
+        if (!metas) return json({ metas: [] }, 404);
+        return json({ metas }, 200, { 'cache-control': `max-age=${metas.length ? 3600 : 60}` });
       }
       const match = path.match(/^\/subtitles\/(movie|series)\/([^/]+?)(?:\/([^/]+))?\.json$/);
       if (match) return json({ subtitles: await listSubtitles(match, base) });
@@ -286,19 +298,21 @@ function parseSrt(text) {
 
 async function checkPage(env) {
   const problem = { text: '' };
-  const [answer, film] = await Promise.all([askGemini(prompt('', '', '0|Hello, my friend.'), env, problem), checkMetaAi(env)]);
+  const [answer, film, platforms] = await Promise.all([askGemini(prompt('', '', '0|Hello, my friend.'), env, problem), checkMetaAi(env), checkPlatforms(env)]);
   return page((answer
     ? `<h1>✅ Hoạt động tốt</h1><p>Gemini dịch thử: <b>${escapeHtml(answer.replace(/^0\|/, ''))}</b></p>
        <p>Kho lưu bản dịch: ${env.PHU_DE ? 'có' : 'chưa gắn (vẫn dùng được, nhưng mỗi lần xem phải dịch lại)'}</p>`
     : `<h1>❌ Chưa dịch được</h1><p>Lý do: <b>${escapeHtml(problem.text)}</b></p>`)
-    + '<h2>Thông tin phim</h2>' + film.map((m) => `<p>${m.ok ? '✅' : '❌'} <small>${escapeHtml(m.model)}, ${m.ms} ms</small><br>${escapeHtml(m.text)}</p>`).join(''));
+    + '<h2>Thông tin phim</h2>' + film.map((m) => `<p>${m.ok ? '✅' : '❌'} <small>${escapeHtml(m.model)}, ${m.ms} ms</small><br>${escapeHtml(m.text)}</p>`).join('')
+    + `<h2>${platforms.ok ? '✅' : '❌'} Phim mới các nền tảng</h2><p>${escapeHtml(platforms.text)}</p>`);
 }
 
 function homePage(url, locked, base) {
   if (locked) return page('<h1>Dịch Phụ Đề Việt</h1><p>Thêm mật khẩu của bạn vào sau địa chỉ này, ví dụ <code>/mat-khau</code>.</p>', 404);
   return page(`<h1>Dịch Phụ Đề Việt</h1><p>Dán vào Nuvio, mục Addon:</p>
     <p>Phụ đề: <code>${escapeHtml(base)}/manifest.json</code></p>
-    <p>Thông tin phim: <code>${escapeHtml(base)}/phim/manifest.json</code></p><p><a href="${escapeHtml(base)}/kiem-tra">Kiểm tra Gemini</a></p>`);
+    <p>Thông tin phim: <code>${escapeHtml(base)}/phim/manifest.json</code></p>
+    <p>Phim mới các nền tảng: <code>${escapeHtml(base)}/nen-tang/manifest.json</code></p><p><a href="${escapeHtml(base)}/kiem-tra">Kiểm tra Gemini</a></p>`);
 }
 
 function page(body, status = 200) {

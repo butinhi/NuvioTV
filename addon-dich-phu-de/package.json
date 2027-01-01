@@ -8,6 +8,7 @@
   "cloudflare": {
     "bindings": {
       "GEMINI_API_KEY": { "description": "API key Gemini, lấy miễn phí tại https://aistudio.google.com/app/apikey" },
+      "TMDB_API_KEY": { "description": "Khoá TMDB cho danh mục phim mới, lấy miễn phí tại https://www.themoviedb.org/settings/api" },
       "MAT_KHAU": { "description": "Tự đặt, chỉ gồm chữ không dấu và số. Nằm trong link addon để người lạ không dùng ké key của bạn." },
       "PHU_DE": { "description": "Kho lưu phụ đề đã dịch" }
     }
