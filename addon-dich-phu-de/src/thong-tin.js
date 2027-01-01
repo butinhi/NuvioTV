@@ -38,7 +38,7 @@ export function metaManifest() {
 /** Trả về { meta, complete }. Dịch lỗi thì vẫn trả bản gốc để phim luôn mở được. */
 export async function vietnameseMeta(type, id, env, ctx, askGemini, { episodes = true } = {}) {
   const key = 'meta3:' + id;
-  const [response, savedText, name] = await Promise.all([
+  const [response, savedText, vietnamese] = await Promise.all([
     fetch(`${CINEMETA}/meta/${type}/${encodeURIComponent(id)}.json`),
     env.PHU_DE ? env.PHU_DE.get(key) : null,
     vietnameseName(type, id, env),
@@ -95,7 +95,12 @@ export async function vietnameseMeta(type, id, env, ctx, askGemini, { episodes =
 
   applyTranslation(meta, saved, story);
   // Đổi tên sau cùng: lời nhắc dịch ở trên cần tên gốc.
-  if (name) meta.name = name;
+  if (vietnamese.name) {
+    meta.name = vietnamese.name;
+    // Logo tiếng Anh che mất tên Việt; không có logo thì Nuvio hiện tên bằng chữ.
+    if (vietnamese.logo) meta.logo = vietnamese.logo;
+    else delete meta.logo;
+  }
   return { meta, translated: !story || saved.source === story, complete: (!story || saved.source === story) && !waiting.length };
 }
 

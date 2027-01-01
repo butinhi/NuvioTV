@@ -2,15 +2,16 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../src/worker.js';
 
-function setup({ films = 2, key = 'abc', broken = false } = {}) {
+function setup({ films = 2, key = 'abc', broken = false, logo = false } = {}) {
   const kv = new Map(); const calls = [];
   globalThis.fetch = async (input) => {
     const url = new URL(input); calls.push(url.pathname);
     if (url.hostname.includes('cinemeta')) {
       if (broken) return new Response('', { status: 500 });
-      if (url.pathname.startsWith('/meta/')) return Response.json({ meta: { id: 'tt1', type: 'movie', name: 'Up' } });
-      return Response.json({ metas: Array.from({ length: films }, (_, i) => ({ id: `tt${i + 1}`, type: 'movie', name: `Film ${i + 1}` })), hasMore: true });
+      if (url.pathname.startsWith('/meta/')) return Response.json({ meta: { id: 'tt1', type: 'movie', name: 'Up', logo: 'goc' } });
+      return Response.json({ metas: Array.from({ length: films }, (_, i) => ({ id: `tt${i + 1}`, type: 'movie', name: `Film ${i + 1}`, logo: 'goc' })), hasMore: true });
     }
+    if (url.pathname.endsWith('/images')) return Response.json({ logos: logo ? [{ file_path: '/vi.png' }] : [] });
     if (url.pathname.endsWith('/tt2')) return Response.json({ movie_results: [{ title: '원제', original_title: '원제', original_language: 'ko' }] });
     return Response.json({ movie_results: [{ title: 'Vút Bay', original_title: 'Up', original_language: 'en' }] });
   };
@@ -23,6 +24,7 @@ test('danh sách có tên Việt, phim chưa có tên Việt giữ tên cũ, l�
   const { get, calls } = setup();
   const { body, r } = await get('/ten-viet/catalog/movie/top/skip=50.json');
   assert.deepEqual(body.metas.map((m) => m.name), ['Vút Bay', 'Film 2']);
+  assert.deepEqual(body.metas.map((m) => m.logo), [undefined, 'goc']);
   assert.equal(body.hasMore, true);
   assert.equal(calls[0], '/catalog/movie/top/skip=50.json');
   assert.equal(r.headers.get('cache-control'), 'max-age=3600');
@@ -54,8 +56,14 @@ test('thiếu khoá thì giữ tên gốc, Cinemeta lỗi thì báo lỗi để 
 
 test('trang chi tiết dùng tên Việt', async () => {
   const { get, calls } = setup();
-  assert.equal((await get('/phim/meta/movie/tt1.json')).body.meta.name, 'Vút Bay');
+  const { meta } = (await get('/phim/meta/movie/tt1.json')).body;
+  assert.deepEqual([meta.name, meta.logo], ['Vút Bay', undefined]);
   const before = calls.length;
   await get('/phim/meta/movie/tt1.json');
   assert.equal(calls.length, before + 1);
+});
+
+test('có logo tiếng Việt thì dùng logo đó', async () => {
+  const { meta } = (await setup({ logo: true }).get('/phim/meta/movie/tt1.json')).body;
+  assert.equal(meta.logo, 'https://image.tmdb.org/t/p/w500/vi.png');
 });
