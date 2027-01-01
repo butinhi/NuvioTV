@@ -7,6 +7,8 @@ import com.nuvio.tv.core.network.safeApiCall
 import com.nuvio.tv.data.local.AddonPreferences
 import com.nuvio.tv.data.mediaserver.ServerItemRef
 import com.nuvio.tv.data.remote.api.AddonApi
+import com.nuvio.tv.data.remote.dto.SubtitleItemDto
+import com.nuvio.tv.data.remote.dto.SubtitleResponseDto
 import com.nuvio.tv.domain.model.Addon
 import com.nuvio.tv.domain.model.Subtitle
 import com.nuvio.tv.domain.model.enabledAddons
@@ -32,6 +34,8 @@ class SubtitleRepositoryImpl @Inject constructor(
     companion object {
         private const val TAG = "SubtitleRepository"
         private const val PER_ADDON_TIMEOUT_MS = 20_000L
+        private const val TRANSLATION_ADDON = "https://nuviotv.18120.workers.dev"
+        private const val OPEN_SUBTITLES = "https://opensubtitles-v3.strem.io"
     }
 
     override suspend fun getSubtitles(
@@ -180,10 +184,17 @@ class SubtitleRepositoryImpl @Inject constructor(
         val basePath = if (queryStart >= 0) rawBaseUrl.substring(0, queryStart).trimEnd('/') else rawBaseUrl
         val baseQuery = if (queryStart >= 0) rawBaseUrl.substring(queryStart) else ""
         val extraParams = buildExtraParams(videoHash, videoSize, filename)
-        val subtitleUrl = if (extraParams.isNotEmpty()) {
-            "$basePath/subtitles/$encodedType/$encodedActualId/$extraParams.json$baseQuery"
+        val subtitlePath = if (extraParams.isNotEmpty()) {
+            "/subtitles/$encodedType/$encodedActualId/$extraParams.json"
         } else {
-            "$basePath/subtitles/$encodedType/$encodedActualId.json$baseQuery"
+            "/subtitles/$encodedType/$encodedActualId.json"
+        }
+        val subtitleUrl = "$basePath$subtitlePath$baseQuery"
+
+        if (basePath == TRANSLATION_ADDON) {
+            // OpenSubtitles often turns away the addon's shared server address, so list from this device first.
+            val translated = fetchTranslatedSubtitles(addon, OPEN_SUBTITLES + subtitlePath, filename)
+            if (translated.isNotEmpty()) return translated
         }
         
         Log.d(TAG, "Fetching subtitles from ${addon.name}: $subtitleUrl")
@@ -221,6 +232,43 @@ class SubtitleRepositoryImpl @Inject constructor(
         }
     }
     
+    /** Vietnamese subtitles that already exist, then links to the translation addon for the best other matches. */
+    private suspend fun fetchTranslatedSubtitles(addon: Addon, listUrl: String, filename: String?): List<Subtitle> {
+        val result = safeApiCall(context) { api.getSubtitles(listUrl) }
+        val found = (result as? NetworkResult.Success<SubtitleResponseDto>)?.data?.subtitles.orEmpty()
+            .filter { !it.url.isNullOrBlank() }
+        val wanted = releaseTokens(filename)
+        // The release named most like the film file usually has the best timing; the sort keeps ties in order.
+        val ranked = found.sortedByDescending { item ->
+            releaseTokens("${item.subtitleFileName.orEmpty()} ${item.movieReleaseName.orEmpty()}").count { it in wanted }
+        }
+        val vietnamese = ranked.filter { it.lang == "vie" }.take(5).map { item ->
+            translatedSubtitle(addon, "vi-${item.id}", item.url.orEmpty(), "Có sẵn · ${releaseName(item)}")
+        }
+        val sources = ranked.filter { it.lang == "eng" }.ifEmpty { ranked.filter { it.lang != "vie" } }
+        val machine = sources.take(3).map { item ->
+            val name = releaseName(item)
+            val url = "$TRANSLATION_ADDON/dich.srt?u=${encodePathSegment(item.url.orEmpty())}&n=${encodePathSegment(name)}"
+            translatedSubtitle(addon, "ai-${item.id}", url, "AI dịch · $name")
+        }
+        return vietnamese + machine
+    }
+
+    private fun translatedSubtitle(addon: Addon, id: String, url: String, label: String) = Subtitle(
+        id = id,
+        url = url,
+        lang = "vie",
+        addonName = addon.displayName,
+        addonLogo = addon.logo,
+        label = label
+    )
+
+    private fun releaseName(item: SubtitleItemDto): String =
+        (item.movieReleaseName ?: item.subtitleFileName ?: item.id).orEmpty().trim().take(80)
+
+    private fun releaseTokens(text: String?): Set<String> =
+        text.orEmpty().lowercase().split(Regex("[^a-z0-9]+")).filter { it.length > 1 }.toSet()
+
     private fun buildExtraParams(
         videoHash: String?,
         videoSize: Long?,

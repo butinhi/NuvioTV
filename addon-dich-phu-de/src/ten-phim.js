@@ -95,8 +95,9 @@ export async function aiNames(films, env) {
   const names = {};
   const saved = await Promise.all(films.map((f) => env.PHU_DE ? env.PHU_DE.get('aiten1:' + f.id) : null));
   const waiting = films.filter((f, i) => {
-    if (saved[i] === null) return true;
-    names[f.id] = saved[i];
+    // '=' là tên riêng giữ nguyên; '' là bản cũ từng bị AI chép lại nguyên văn nên dịch lại.
+    if (!saved[i]) return true;
+    names[f.id] = saved[i] === '=' ? '' : saved[i];
     return false;
   });
   if (!env.AI) {
@@ -112,7 +113,7 @@ export async function aiNames(films, env) {
       continue;
     }
     Object.assign(names, r.value);
-    if (env.PHU_DE) await Promise.all(Object.entries(r.value).map(([id, name]) => env.PHU_DE.put('aiten1:' + id, name, { expirationTtl: DAY * 180 })));
+    if (env.PHU_DE) await Promise.all(Object.entries(r.value).map(([id, name]) => env.PHU_DE.put('aiten1:' + id, name || '=', { expirationTtl: DAY * (name ? 180 : 3) })));
   }
   return names;
 }
@@ -121,6 +122,8 @@ async function translateGroup(group, env) {
   const prompt = namePrompt(group);
   const run = async (model) => {
     const names = readNames(await runModel(env, model, prompt), group);
+    const kept = Object.values(names).filter((name) => !name).length;
+    if (group.length > 2 && kept > group.length / 2) throw new Error(model + ' chép lại tên gốc');
     if (!Object.keys(names).length) throw new Error(model + ' không dịch được tên');
     return names;
   };
@@ -132,6 +135,7 @@ function namePrompt(group) {
   const line = (text, max) => String(text || '').replace(/[\s|]+/g, ' ').trim().slice(0, max);
   return `Đặt tên tiếng Việt cho các phim dưới đây, ngắn gọn, tự nhiên như tên phim phát hành ở Việt Nam, đúng nghĩa tên gốc và hợp nội dung.
 Tên gốc có thể là tiếng Anh, Tây Ban Nha, Ba Lan hay tiếng khác: đều phải dịch sang tiếng Việt. Tên người, địa danh, thương hiệu thì giữ nguyên trong tên phim. Nếu cả tên phim chỉ là tên riêng thì chép lại y nguyên.
+Ví dụ: "Hide and Seek" thành "Trốn Tìm", "The Lost City" thành "Thành Phố Mất Tích", "Maria's Secret" thành "Bí Mật Của Maria", còn "Maria" giữ nguyên.
 Mỗi dòng có dạng SỐ|TÊN PHIM|NỘI DUNG. Với mỗi dòng chỉ trả về SỐ|TÊN TIẾNG VIỆT, không thêm gì khác.
 
 ${group.map((f, i) => `${i}|${line(f.name, 120)}|${line(f.story, 200)}`).join('\n')}`;

@@ -95,7 +95,7 @@ function manifest() {
 // ---------- Danh sách phụ đề ----------
 
 async function listSubtitles([, type, id, extra], base) {
-  const response = await fetch(`${UPSTREAM}/subtitles/${type}/${id}${extra ? '/' + extra : ''}.json`);
+  const response = await fetch(`${UPSTREAM}/subtitles/${type}/${id}${extra ? '/' + extra : ''}.json`, { cf: { cacheEverything: true, cacheTtlByStatus: { '200-299': 14400 } } });
   if (!response.ok) throw new Error(`OpenSubtitles trả về lỗi ${response.status}`);
   const all = (await response.json()).subtitles || [];
   const filename = new URLSearchParams(extra || '').get('filename') || '';
