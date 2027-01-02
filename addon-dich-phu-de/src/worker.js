@@ -44,7 +44,7 @@ export default {
         const { status, body } = await unlock(request, env);
         return json(body, status, NO_STORE);
       }
-      if (path === '/kiem-tra') return await guardedCheckPage(request, env, ctx);
+      if (path === '/kiem-tra') return await guardedCheckPage(request, env, ctx, base);
       const allowed = await isAllowed(request, url, env);
       if (!allowed && (path === '/dich-cau' || path === '/dich.srt')) return json({ error: 'can-ma' }, 401, NO_STORE);
       if (path === '/dich-cau' && request.method === 'POST') return await translateLines(request, env);
@@ -385,16 +385,27 @@ function parseSrt(text) {
 
 const original = (path) => new Response(null, { status: 302, headers: { ...CORS, ...NO_STORE, location: CINEMETA + path } });
 
+/** Link addon kèm thẻ, cho các app không có chỗ nhập mã như Nuvio trên máy tính. */
+function personalLinks(base, pass) {
+  const links = [['Thông tin phim tiếng Việt', '/phim'], ['Dịch phụ đề', ''], ['Phim mới các nền tảng', '/nen-tang']];
+  return '<h2>Link addon cho máy tính</h2><p>Chép từng link vào mục Addon. Đừng chia sẻ: ai có link này đều dùng được mà không cần mã.</p>'
+    + links.map(([name, path]) => `<p>${name}<br><input readonly onfocus="this.select()" style="width:100%;box-sizing:border-box;font:inherit;padding:8px" value="${base}${path}/manifest.json?khoa=${pass}"></p>`).join('');
+}
+
 /** Trang kiểm tra có gọi AI, nên khi đã khóa thì phải nhập mã mới chạy. */
-async function guardedCheckPage(request, env, ctx) {
+async function guardedCheckPage(request, env, ctx, base) {
   if (!isLocked(env)) return checkPage(env, ctx, '<p>🔓 Chưa đặt mã khóa (MA_KHOA): ai có link cũng dùng được.</p>');
   let note = '';
   if (request.method === 'POST') {
     const form = await request.formData().catch(() => null);
     const code = form?.get('ma');
     const attempt = new Request(request.url, { method: 'POST', headers: { 'cf-connecting-ip': request.headers.get('cf-connecting-ip') || '' }, body: JSON.stringify({ code: String(code || '') }) });
-    const { status } = await unlock(attempt, env);
-    if (status === 200) return checkPage(env, ctx, '<p>🔒 Đã khóa. Mã bạn vừa nhập là đúng.</p>');
+    const { status, body } = await unlock(attempt, env);
+    if (status === 200) {
+      const response = await checkPage(env, ctx, '<p>🔒 Đã khóa. Mã bạn vừa nhập là đúng.</p>' + personalLinks(base, body.pass));
+      response.headers.set('cache-control', 'no-store');
+      return response;
+    }
     note = status === 429 ? '<p>❌ Thử quá nhiều lần, chờ một phút rồi thử lại.</p>' : '<p>❌ Sai mã.</p>';
   }
   return page(`<h1>🔒 Đã khóa</h1><p>Nhập mã bạn đặt ở MA_KHOA để kiểm tra:</p>${note}

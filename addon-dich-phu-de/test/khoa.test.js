@@ -59,3 +59,16 @@ test('thử sai nhiều lần thì bị chặn, kể cả khi lần sau đúng',
   const env = { ...locked(), THU_MA: { limit: async () => ({ success: false }) } };
   assert.equal((await post(env, '/mo-khoa', { code: 'nha-toi-2027' })).status, 429);
 });
+
+test('trang kiểm tra đưa link kèm thẻ khi đúng mã, link đó dùng được', async () => {
+  const env = locked();
+  globalThis.fetch = async (url) => String(url).includes('strem.io') ? Response.json({ subtitles }) : Response.json({ candidates: [{ content: { parts: [{ text: '0|Chào.' }] } }] });
+  const form = (ma) => call(env, '/kiem-tra', { method: 'POST', body: new URLSearchParams({ ma }) });
+  assert.ok(!(await (await form('sai')).text()).includes('khoa='));
+  const good = await form('nha-toi-2027');
+  assert.equal(good.headers.get('cache-control'), 'no-store');
+  const [, query] = (await good.text()).match(/w\.dev\/manifest\.json(\?khoa=[0-9a-f]{64})"/);
+  assert.equal((await call(env, '/manifest.json' + query)).status, 200);
+  const list = (await (await call(env, '/subtitles/movie/tt1.json' + query)).json()).subtitles;
+  assert.ok(list.some((s) => s.id === 'ai-2'));
+});
