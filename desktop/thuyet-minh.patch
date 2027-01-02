@@ -1,0 +1,916 @@
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.android.kt
+new file mode 100644
+index 0000000..6d66190
+--- /dev/null
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.android.kt
+@@ -0,0 +1,6 @@
++package com.nuvio.app.features.settings
++
++import androidx.compose.runtime.Composable
++
++@Composable
++internal actual fun NarrationSettingsSection(isTablet: Boolean) = Unit
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.kt
+new file mode 100644
+index 0000000..e117683
+--- /dev/null
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.kt
+@@ -0,0 +1,7 @@
++package com.nuvio.app.features.settings
++
++import androidx.compose.runtime.Composable
++
++/** Vietnamese narration, on computers that can speak it. Draws nothing elsewhere. */
++@Composable
++internal expect fun NarrationSettingsSection(isTablet: Boolean)
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/PlaybackSubtitleSettings.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/PlaybackSubtitleSettings.kt
+index 86cb9ef..b82c51b 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/PlaybackSubtitleSettings.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/PlaybackSubtitleSettings.kt
+@@ -44,6 +44,7 @@ internal fun PlaybackSubtitleSettings(
+     var showLibassRenderScaleDialog by remember { mutableStateOf(false) }
+     var showLibassRenderModeDialog by remember { mutableStateOf(false) }
+     Column(verticalArrangement = Arrangement.spacedBy(if (isTablet) 18.dp else 12.dp)) {
++        NarrationSettingsSection(isTablet = isTablet)
+         SettingsSection(
+             title = stringResource(Res.string.settings_playback_page_subtitles),
+             isTablet = isTablet,
+diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/NarrationSettings.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/NarrationSettings.kt
+new file mode 100644
+index 0000000..332fc16
+--- /dev/null
++++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/NarrationSettings.kt
+@@ -0,0 +1,111 @@
++package com.nuvio.app.features.narration
++
++import co.touchlab.kermit.Logger
++import com.nuvio.app.core.storage.DesktopStorage
++import java.net.HttpURLConnection
++import java.net.URI
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.SupervisorJob
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.StateFlow
++import kotlinx.coroutines.flow.asStateFlow
++import kotlinx.coroutines.flow.update
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.withContext
++import kotlinx.serialization.json.Json
++import kotlinx.serialization.json.buildJsonObject
++import kotlinx.serialization.json.jsonObject
++import kotlinx.serialization.json.jsonPrimitive
++import kotlinx.serialization.json.put
++
++internal data class NarrationState(
++    val enabled: Boolean,
++    /** How loud the film stays while a line is read, in percent. */
++    val filmVolume: Int,
++    /** Given by the owner's server for the right code; the code itself is never kept. */
++    val pass: String?,
++) {
++    val active: Boolean get() = enabled && pass != null
++}
++
++internal object NarrationSettings {
++    enum class UnlockResult { UNLOCKED, WRONG_CODE, TOO_MANY_TRIES, NO_CONNECTION }
++
++    const val SERVER = "https://nuviotv.18120.workers.dev"
++    private const val ENABLED = "enabled"
++    private const val FILM_VOLUME = "film_volume"
++    private const val PASS = "pass"
++    private val log = Logger.withTag("NarrationSettings")
++    private val store = DesktopStorage.store("nuvio_narration")
++    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
++
++    private val _state = MutableStateFlow(
++        NarrationState(
++            enabled = store.getBoolean(ENABLED) ?: false,
++            filmVolume = (store.getFloat(FILM_VOLUME)?.toInt() ?: 60).coerceIn(0, 100),
++            pass = store.getString(PASS)?.takeIf { it.isNotBlank() },
++        ),
++    )
++    val state: StateFlow<NarrationState> = _state.asStateFlow()
++
++    init {
++        // The owner may have changed the code since the last start. Without a connection the saved pass stays valid.
++        scope.launch {
++            val current = _state.value.pass
++            ask("pass", current.orEmpty(), savedPass = current)
++        }
++    }
++
++    fun setEnabled(value: Boolean) {
++        store.putBoolean(ENABLED, value)
++        _state.update { it.copy(enabled = value) }
++    }
++
++    fun setFilmVolume(value: Int) {
++        val volume = value.coerceIn(0, 100)
++        store.putFloat(FILM_VOLUME, volume.toFloat())
++        _state.update { it.copy(filmVolume = volume) }
++    }
++
++    suspend fun unlock(code: String): UnlockResult = ask("code", code, savedPass = null)
++
++    private suspend fun ask(field: String, value: String, savedPass: String?): UnlockResult = withContext(Dispatchers.IO) {
++        try {
++            val connection = URI("$SERVER/mo-khoa").toURL().openConnection() as HttpURLConnection
++            try {
++                connection.requestMethod = "POST"
++                connection.connectTimeout = 15_000
++                connection.readTimeout = 15_000
++                connection.doOutput = true
++                connection.setRequestProperty("content-type", "application/json")
++                connection.setRequestProperty("user-agent", "NuvioDesktop")
++                connection.outputStream.use { it.write(buildJsonObject { put(field, value) }.toString().toByteArray()) }
++                when (connection.responseCode) {
++                    200 -> {
++                        val answer = connection.inputStream.bufferedReader().use { it.readText() }
++                        savePass(Json.parseToJsonElement(answer).jsonObject.getValue("pass").jsonPrimitive.content)
++                        UnlockResult.UNLOCKED
++                    }
++                    401 -> {
++                        // A mistyped code must not cancel a pass that still works.
++                        if (field == "pass" && savedPass != null && _state.value.pass == savedPass) savePass(null)
++                        UnlockResult.WRONG_CODE
++                    }
++                    429 -> UnlockResult.TOO_MANY_TRIES
++                    else -> UnlockResult.NO_CONNECTION
++                }
++            } finally {
++                connection.disconnect()
++            }
++        } catch (error: Exception) {
++            log.w(error) { "Could not reach the server" }
++            UnlockResult.NO_CONNECTION
++        }
++    }
++
++    private fun savePass(value: String?) {
++        store.putString(PASS, value.orEmpty())
++        _state.update { it.copy(pass = value) }
++    }
++}
+diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/NarrationText.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/NarrationText.kt
+new file mode 100644
+index 0000000..b3b09c1
+--- /dev/null
++++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/NarrationText.kt
+@@ -0,0 +1,59 @@
++package com.nuvio.app.features.narration
++
++import kotlin.math.ln
++import kotlin.math.roundToInt
++
++internal object NarrationText {
++    private val tag = Regex("<[^>]*>|\\{[^}]*\\}")
++    private val soundDescription = Regex("\\[[^\\]]*\\]|\\([^)]*\\)")
++    private val musicNotes = Regex("[♪♫♬♩#*_]+")
++    private val leadingDash = Regex("(?m)^\\s*[-–—]\\s*")
++    private val whitespace = Regex("\\s+")
++
++    // Letters that no other common subtitle language uses, so French or Portuguese is not matched.
++    private val vietnameseOnly = Regex(
++        "[ăđơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹĂĐƠƯẠẢẤẦẨẪẬẮẰẲẴẶẸẺẼẾỀỂỄỆỈỊỌỎỐỒỔỖỘỚỜỞỠỢỤỦỨỪỬỮỰỲỴỶỸ]",
++    )
++
++    fun clean(raw: String): String {
++        val text = raw
++            .replace(tag, " ")
++            .replace(soundDescription, " ")
++            .replace(musicNotes, " ")
++            .replace(leadingDash, "")
++            .replace(whitespace, " ")
++            .trim()
++        return if (text.any(Char::isLetterOrDigit)) text else ""
++    }
++
++    fun looksVietnamese(text: String): Boolean = vietnameseOnly.containsMatchIn(text)
++
++    /** Long lines and a growing queue are read faster so the voice keeps up with the picture. */
++    fun speed(textLength: Int, pendingLines: Int): Float {
++        val base = when {
++            textLength > 90 -> 1.45f
++            textLength > 60 -> 1.3f
++            textLength > 35 -> 1.2f
++            else -> 1.1f
++        }
++        return (base + 0.2f * pendingLines.coerceAtLeast(0)).coerceAtMost(1.9f)
++    }
++
++    /** Windows voices take -10..10, where 10 is three times the normal speed. */
++    fun windowsRate(speed: Float): Int = (10 * ln(speed.toDouble()) / ln(3.0)).roundToInt().coerceIn(-10, 10)
++}
++
++/** Short lines such as "Anh." carry no Vietnamese-only letter, so remember the recent ones. */
++internal class VietnameseDetector(private val window: Int = 12) {
++    private var linesSinceMatch = Int.MAX_VALUE
++
++    fun accepts(text: String): Boolean {
++        if (NarrationText.looksVietnamese(text)) {
++            linesSinceMatch = 0
++            return true
++        }
++        if (linesSinceMatch >= window) return false
++        linesSinceMatch++
++        return true
++    }
++}
+diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/PlayerNarration.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/PlayerNarration.kt
+new file mode 100644
+index 0000000..00af70c
+--- /dev/null
++++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/PlayerNarration.kt
+@@ -0,0 +1,52 @@
++package com.nuvio.app.features.narration
++
++import com.nuvio.app.features.player.desktop.NativePlayerController
++import kotlin.math.abs
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.flow.collectLatest
++import kotlinx.coroutines.flow.distinctUntilChanged
++import kotlinx.coroutines.flow.map
++import kotlinx.coroutines.withContext
++
++private const val POLL_MS = 60L
++private const val SEEK_MS = 2_500L
++
++/** Reads each Vietnamese subtitle line aloud while the film plays. Runs until the player closes. */
++internal suspend fun narrateSubtitles(controller: NativePlayerController) = withContext(Dispatchers.IO) {
++    NarrationSettings.state.map { it.active }.distinctUntilChanged().collectLatest { active ->
++        if (!active) return@collectLatest
++        val voice = WindowsVoice(
++            onSpeakingChanged = { speaking ->
++                controller.setNarrationVolume(if (speaking) NarrationSettings.state.value.filmVolume / 100f else 1f)
++            },
++        )
++        try {
++            follow(controller, voice)
++        } finally {
++            voice.close()
++            controller.setNarrationVolume(1f)
++        }
++    }
++}
++
++private suspend fun follow(controller: NativePlayerController, voice: WindowsVoice) {
++    val detector = VietnameseDetector()
++    var lastText = ""
++    var lastPosition = 0L
++    var playing = false
++    while (true) {
++        delay(POLL_MS)
++        if (voice.state != WindowsVoice.State.READY) continue
++        val frame = controller.narrationFrame()
++        val jumped = abs(frame.positionMs - lastPosition) > SEEK_MS
++        lastPosition = frame.positionMs
++        if ((playing && !frame.playing) || (jumped && lastText.isNotEmpty())) voice.stop()
++        if (jumped) lastText = ""
++        playing = frame.playing
++        if (!playing || frame.text == lastText) continue
++        lastText = frame.text
++        val line = NarrationText.clean(frame.text)
++        if (line.isNotEmpty() && detector.accepts(line)) voice.speak(line)
++    }
++}
+diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/WindowsVoice.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/WindowsVoice.kt
+new file mode 100644
+index 0000000..533a349
+--- /dev/null
++++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/WindowsVoice.kt
+@@ -0,0 +1,172 @@
++package com.nuvio.app.features.narration
++
++import co.touchlab.kermit.Logger
++import com.nuvio.app.core.storage.DesktopStorage
++import java.io.File
++import java.io.Writer
++import java.nio.file.Files
++import java.util.Base64
++import java.util.Timer
++import java.util.TimerTask
++import kotlin.concurrent.thread
++
++/** Speaks through a small Windows PowerShell helper, which reaches the voices added in Windows settings. */
++internal class WindowsVoice(
++    private val onSpeakingChanged: (Boolean) -> Unit = {},
++    private val onState: (State, String?) -> Unit = { _, _ -> },
++    language: String = VIETNAMESE,
++) {
++    enum class State { STARTING, READY, NO_VOICE, FAILED }
++
++    @Volatile
++    var state = State.STARTING
++        private set
++
++    private val lock = Any()
++    private val pending = LinkedHashSet<String>()
++    private val timer = Timer("nuvio-narration-volume", true)
++    private var restoreVolume: TimerTask? = null
++    private var speaking = false
++    private var closed = false
++    private var nextId = 0L
++    private var process: Process? = null
++    private var input: Writer? = null
++
++    init {
++        thread(name = "nuvio-narration", isDaemon = true) { run(language) }
++    }
++
++    private fun run(language: String) {
++        try {
++            val started = ProcessBuilder(
++                powerShell(), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
++                "-File", script().path, "-Language", language,
++            ).redirectError(ProcessBuilder.Redirect.DISCARD).start()
++            synchronized(lock) {
++                if (closed) {
++                    started.destroy()
++                    return
++                }
++                process = started
++                input = started.outputStream.writer(Charsets.UTF_8)
++            }
++            started.inputStream.bufferedReader(Charsets.UTF_8).forEachLine { handle(it.trimStart('\uFEFF')) }
++            if (state != State.NO_VOICE) change(State.FAILED)
++        } catch (error: Exception) {
++            log.w(error) { "Narration helper stopped" }
++            if (!closed) change(State.FAILED)
++        }
++        synchronized(lock) { pending.clear() }
++        setSpeaking(false)
++    }
++
++    private fun handle(line: String) {
++        val value = line.substringAfter('|', "")
++        when (line.substringBefore('|')) {
++            "R" -> change(State.READY, value)
++            "N" -> change(State.NO_VOICE)
++            "B" -> {
++                val known = synchronized(lock) {
++                    (value in pending).also { if (it) restoreVolume?.cancel() }
++                }
++                if (known) setSpeaking(true)
++            }
++            "E" -> synchronized(lock) {
++                pending.remove(value)
++                if (pending.isEmpty() && speaking && !closed) {
++                    // Short hold so the film's sound does not pump between consecutive lines.
++                    restoreVolume?.cancel()
++                    restoreVolume = object : TimerTask() {
++                        override fun run() {
++                            if (synchronized(lock) { pending.isEmpty() }) setSpeaking(false)
++                        }
++                    }.also { timer.schedule(it, RESTORE_DELAY_MS) }
++                }
++            }
++        }
++    }
++
++    fun speak(text: String) {
++        if (state != State.READY || text.isBlank()) return
++        // Already two lines behind: drop the backlog instead of drifting away from the picture.
++        val late = synchronized(lock) { pending.size >= MAX_PENDING }
++        if (late) {
++            synchronized(lock) { pending.clear() }
++            send("X")
++        }
++        val (id, waiting) = synchronized(lock) {
++            val id = (nextId++).toString()
++            val waiting = pending.size
++            pending += id
++            id to waiting
++        }
++        val rate = NarrationText.windowsRate(NarrationText.speed(text.length, waiting))
++        send("S|$id|$rate|" + Base64.getEncoder().encodeToString(text.toByteArray(Charsets.UTF_8)))
++    }
++
++    /** Silences the voice on pause, seek or when narration is switched off. */
++    fun stop() {
++        synchronized(lock) {
++            pending.clear()
++            restoreVolume?.cancel()
++        }
++        send("X")
++        setSpeaking(false)
++    }
++
++    fun close() {
++        synchronized(lock) {
++            if (closed) return
++            closed = true
++            pending.clear()
++        }
++        timer.cancel()
++        setSpeaking(false)
++        runCatching { input?.close() }
++        process?.destroy()
++    }
++
++    private fun send(line: String) = synchronized(lock) {
++        val target = input ?: return@synchronized
++        runCatching {
++            target.write(line + "\n")
++            target.flush()
++        }
++        Unit
++    }
++
++    private fun change(next: State, voice: String? = null) {
++        state = next
++        onState(next, voice)
++    }
++
++    private fun setSpeaking(value: Boolean) {
++        synchronized(lock) {
++            if (speaking == value) return
++            speaking = value
++        }
++        onSpeakingChanged(value)
++    }
++
++    companion object {
++        const val VIETNAMESE = "42A"
++        private const val MAX_PENDING = 2
++        private const val RESTORE_DELAY_MS = 450L
++        private val log = Logger.withTag("WindowsVoice")
++
++        private fun powerShell(): String {
++            val windows = System.getenv("SystemRoot") ?: "C:\\Windows"
++            return File(windows, "System32\\WindowsPowerShell\\v1.0\\powershell.exe").path
++        }
++
++        private fun script(): File {
++            val bytes = checkNotNull(WindowsVoice::class.java.getResourceAsStream("/narration/doc-tieng-viet.ps1")) {
++                "Narration helper is missing"
++            }.use { it.readBytes() }
++            val file = DesktopStorage.cacheDir.resolve("narration").also { Files.createDirectories(it) }
++                .resolve("doc-tieng-viet.ps1").toFile()
++            if (!file.exists() || !file.readBytes().contentEquals(bytes)) file.writeBytes(bytes)
++            return file
++        }
++    }
++}
+diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/PlayerEngine.desktop.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/PlayerEngine.desktop.kt
+index 0e5e5d0..5dd3b9d 100644
+--- a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/PlayerEngine.desktop.kt
++++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/PlayerEngine.desktop.kt
+@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.platform.LocalDensity
+ import androidx.compose.ui.unit.dp
++import com.nuvio.app.features.narration.narrateSubtitles
+ import com.nuvio.app.core.ui.AppPresenceState
+ import com.nuvio.app.core.ui.LocalNuvioPlatformDensity
+ import com.nuvio.app.core.ui.PresenceSnapshot
+@@ -289,6 +290,10 @@ private fun NativePlayerSurface(
+         }
+     }
+ 
++    if (DesktopHostOs.current == DesktopHostOs.WINDOWS) {
++        LaunchedEffect(controller) { narrateSubtitles(controller) }
++    }
++
+     LaunchedEffect(controller, resizeMode) {
+         controller.setResizeMode(resizeMode)
+     }
+diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerController.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerController.kt
+index a171ca7..bacf16c 100644
+--- a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerController.kt
++++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerController.kt
+@@ -124,6 +124,7 @@ internal class NativePlayerController(
+     private var terminalReleaseFailure: String? = null
+     private var controlsState = PlayerControlsState()
+     private var pictureInPictureActive = false
++    private var narrationVolume = 1f
+     @Volatile
+     private var currentVolumeLevel = rememberedVolumeLevel.coerceDesktopPlayerVolumeLevel()
+     private var pendingSubtitleDelayMs: Int? = null
+@@ -776,7 +777,7 @@ internal class NativePlayerController(
+             rememberedVolumeLevel = nextLevel
+             currentVolumeLevel = nextLevel
+             DesktopPlayerVolumeStorage.saveVolumeLevel(nextLevel)
+-            NativePlayerBridge.setVolume(current, nextLevel)
++            NativePlayerBridge.setVolume(current, nextLevel * narrationVolume)
+             controlsState = controlsState.copy(volumeLevel = nextLevel)
+             updateControls(controlsState)
+         }
+@@ -788,7 +789,7 @@ internal class NativePlayerController(
+         if (current != 0L) {
+             val nextLevel = level.coerceDesktopPlayerVolumeLevel()
+             currentVolumeLevel = nextLevel
+-            NativePlayerBridge.setVolume(current, nextLevel)
++            NativePlayerBridge.setVolume(current, nextLevel * narrationVolume)
+             controlsState = controlsState.copy(volumeLevel = nextLevel)
+             updateControls(controlsState)
+         }
+@@ -800,11 +801,32 @@ internal class NativePlayerController(
+         if (current == 0L) return
+         val level = rememberedVolumeLevel.coerceDesktopPlayerVolumeLevel()
+         currentVolumeLevel = level
+-        NativePlayerBridge.setVolume(current, level)
++        NativePlayerBridge.setVolume(current, level * narrationVolume)
+         controlsState = controlsState.copy(volumeLevel = level)
+         log.d { "applied remembered volume level=$level handle=$current" }
+     }
+ 
++    /** Turns the film down while a line is read aloud. The volume the viewer chose stays as it is. */
++    @Synchronized
++    fun setNarrationVolume(factor: Float) {
++        if (narrationVolume == factor) return
++        narrationVolume = factor
++        readState(Unit) { current ->
++            NativePlayerBridge.setVolume(current, currentVolumeLevel.coerceDesktopPlayerVolumeLevel() * factor)
++        }
++    }
++
++    data class NarrationFrame(val text: String, val positionMs: Long, val playing: Boolean)
++
++    fun narrationFrame(): NarrationFrame = readState(NarrationFrame("", 0L, false)) { current ->
++        NarrationFrame(
++            text = NativePlayerBridge.stringProperty(current, "sub-text"),
++            positionMs = NativePlayerBridge.positionMs(current),
++            playing = !NativePlayerBridge.isPaused(current) && !NativePlayerBridge.isLoading(current) &&
++                !NativePlayerBridge.isEnded(current),
++        )
++    }
++
+     private fun fallbackSeekBy(offsetMs: Long) {
+         val current = handle
+         if (current != 0L) {
+diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.desktop.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.desktop.kt
+new file mode 100644
+index 0000000..8e1f310
+--- /dev/null
++++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.desktop.kt
+@@ -0,0 +1,211 @@
++package com.nuvio.app.features.settings
++
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.text.KeyboardActions
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.DisposableEffect
++import androidx.compose.runtime.collectAsState
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.rememberCoroutineScope
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.text.input.ImeAction
++import com.nuvio.app.core.ui.DialogButton
++import com.nuvio.app.core.ui.DialogButtonStyle
++import com.nuvio.app.core.ui.DialogButtons
++import com.nuvio.app.core.ui.DialogSurface
++import com.nuvio.app.features.addons.AddAddonResult
++import com.nuvio.app.features.addons.AddonRepository
++import com.nuvio.app.features.narration.NarrationSettings
++import com.nuvio.app.features.narration.NarrationSettings.UnlockResult
++import com.nuvio.app.features.narration.WindowsVoice
++import com.nuvio.app.features.player.desktop.DesktopHostOs
++import kotlinx.coroutines.launch
++
++private const val SAMPLE = "Xin chào! Đây là giọng đọc thuyết minh của bạn."
++
++// This build is made for Vietnamese viewers, so these few lines are not translated.
++@Composable
++internal actual fun NarrationSettingsSection(isTablet: Boolean) {
++    if (DesktopHostOs.current != DesktopHostOs.WINDOWS) return
++    val state by NarrationSettings.state.collectAsState()
++    val scope = rememberCoroutineScope()
++    var askingCode by remember { mutableStateOf(false) }
++    var turnOnAfterCode by remember { mutableStateOf(false) }
++    var voiceStatus by remember { mutableStateOf("Bấm để nghe thử và kiểm tra máy đã có giọng tiếng Việt chưa.") }
++    var addonStatus by remember { mutableStateOf("Thông tin phim, dịch phụ đề và phim mới bằng tiếng Việt.") }
++    var addingAddons by remember { mutableStateOf(false) }
++    var sample by remember { mutableStateOf<WindowsVoice?>(null) }
++    DisposableEffect(Unit) { onDispose { sample?.close() } }
++
++    fun askForCode(turnOn: Boolean) {
++        turnOnAfterCode = turnOn
++        askingCode = true
++    }
++
++    SettingsSection(title = "Thuyết minh tiếng Việt", isTablet = isTablet) {
++        SettingsGroup(isTablet = isTablet) {
++            SettingsSwitchRow(
++                title = "Đọc thuyết minh",
++                description = "Đọc to phụ đề tiếng Việt khi xem phim. Phim phải đang bật phụ đề tiếng Việt.",
++                checked = state.active,
++                isTablet = isTablet,
++                onCheckedChange = { on -> if (on && state.pass == null) askForCode(turnOn = true) else NarrationSettings.setEnabled(on) },
++            )
++            SettingsGroupDivider(isTablet = isTablet)
++            SettingsSliderRow(
++                title = "Tiếng phim khi đang đọc",
++                value = state.filmVolume,
++                valueText = { "$it%" },
++                valueRange = 0..100,
++                step = 10,
++                isTablet = isTablet,
++                enabled = state.active,
++                onValueChange = NarrationSettings::setFilmVolume,
++            )
++            SettingsGroupDivider(isTablet = isTablet)
++            SettingsNavigationRow(
++                title = "Nghe thử giọng đọc",
++                description = voiceStatus,
++                isTablet = isTablet,
++                onClick = {
++                    sample?.close()
++                    voiceStatus = "Đang mở giọng đọc…"
++                    var created: WindowsVoice? = null
++                    val voice = WindowsVoice(onState = { next, name ->
++                        scope.launch {
++                            voiceStatus = when (next) {
++                                WindowsVoice.State.READY -> {
++                                    created?.speak(SAMPLE)
++                                    "Đang dùng giọng: $name"
++                                }
++                                WindowsVoice.State.NO_VOICE -> "Máy chưa có giọng tiếng Việt. Bấm mục bên dưới để thêm."
++                                WindowsVoice.State.FAILED -> "Không mở được giọng đọc của Windows."
++                                WindowsVoice.State.STARTING -> voiceStatus
++                            }
++                        }
++                    })
++                    created = voice
++                    sample = voice
++                },
++            )
++            SettingsGroupDivider(isTablet = isTablet)
++            SettingsNavigationRow(
++                title = "Thêm giọng tiếng Việt vào Windows",
++                description = "Mở Cài đặt Windows → Giọng nói → Thêm giọng nói → chọn Tiếng Việt. Sau đó mở lại Nuvio.",
++                isTablet = isTablet,
++                onClick = { runCatching { ProcessBuilder("explorer.exe", "ms-settings:speech").start() } },
++            )
++            SettingsGroupDivider(isTablet = isTablet)
++            SettingsNavigationRow(
++                title = "Mã khóa tính năng tiếng Việt",
++                description = if (state.pass != null) "Đã mở khóa trên máy này." else "Đang khóa. Bấm để nhập mã.",
++                isTablet = isTablet,
++                onClick = { askForCode(turnOn = false) },
++            )
++            SettingsGroupDivider(isTablet = isTablet)
++            SettingsNavigationRow(
++                title = "Cài các addon tiếng Việt",
++                description = addonStatus,
++                enabled = !addingAddons,
++                isTablet = isTablet,
++                onClick = {
++                    val pass = state.pass
++                    if (pass == null) {
++                        askForCode(turnOn = false)
++                    } else {
++                        addingAddons = true
++                        addonStatus = "Đang cài…"
++                        scope.launch {
++                            addonStatus = installVietnameseAddons(pass)
++                            addingAddons = false
++                        }
++                    }
++                },
++            )
++        }
++    }
++
++    if (askingCode) {
++        NarrationCodeDialog(
++            onUnlocked = {
++                askingCode = false
++                if (turnOnAfterCode) NarrationSettings.setEnabled(true)
++            },
++            onDismiss = { askingCode = false },
++        )
++    }
++}
++
++/** Puts the film information add-on first, because the first add-on with information wins. */
++private suspend fun installVietnameseAddons(pass: String): String {
++    val server = NarrationSettings.SERVER
++    fun isOurs(url: String) = url.startsWith("$server/")
++    // Links from before a code change no longer work.
++    AddonRepository.uiState.value.addons.map { it.manifestUrl }
++        .filter { isOurs(it) && !it.endsWith("?khoa=$pass") }
++        .forEach(AddonRepository::removeAddon)
++    for (path in listOf("/phim", "", "/nen-tang")) {
++        val url = "$server$path/manifest.json?khoa=$pass"
++        if (AddonRepository.uiState.value.addons.any { it.manifestUrl == url }) continue
++        val result = AddonRepository.addAddon(url)
++        if (result is AddAddonResult.Error) return "Chưa cài được: ${result.message}"
++    }
++    val index = AddonRepository.uiState.value.addons.indexOfFirst { it.manifestUrl.startsWith("$server/phim/") }
++    if (index > 0) AddonRepository.moveAddon(index, 0)
++    return "Đã cài xong 3 addon tiếng Việt."
++}
++
++@Composable
++private fun NarrationCodeDialog(onUnlocked: () -> Unit, onDismiss: () -> Unit) {
++    val scope = rememberCoroutineScope()
++    var code by remember { mutableStateOf("") }
++    var checking by remember { mutableStateOf(false) }
++    var problem by remember { mutableStateOf<String?>(null) }
++
++    fun submit() {
++        if (checking || code.isBlank()) return
++        checking = true
++        problem = null
++        scope.launch {
++            val result = NarrationSettings.unlock(code)
++            checking = false
++            problem = when (result) {
++                UnlockResult.UNLOCKED -> null
++                UnlockResult.WRONG_CODE -> "Sai mã, hãy nhập lại."
++                UnlockResult.TOO_MANY_TRIES -> "Thử quá nhiều lần. Chờ một phút rồi nhập lại."
++                UnlockResult.NO_CONNECTION -> "Không kết nối được máy chủ. Hãy kiểm tra mạng rồi thử lại."
++            }
++            if (result == UnlockResult.UNLOCKED) onUnlocked()
++        }
++    }
++
++    DialogSurface(
++        onDismissRequest = onDismiss,
++        title = "Mã khóa tính năng tiếng Việt",
++        message = "Nhập mã bạn đặt ở MA_KHOA trong Cloudflare. Máy này sẽ nhớ, lần sau không hỏi lại.",
++    ) {
++        SettingsSecretTextField(
++            value = code,
++            onValueChange = {
++                code = it
++                problem = null
++            },
++            label = "Mã khóa",
++            modifier = Modifier.fillMaxWidth(),
++            isError = problem != null,
++            enabled = !checking,
++            keyboardActions = KeyboardActions(onDone = { submit() }),
++            imeAction = ImeAction.Done,
++        )
++        problem?.let { Text(text = it, color = MaterialTheme.colorScheme.error) }
++        DialogButtons {
++            DialogButton(text = "Hủy", onClick = onDismiss)
++            DialogButton(text = "Mở khóa", onClick = { submit() }, style = DialogButtonStyle.Primary, loading = checking)
++        }
++    }
++}
+diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/updater/AppUpdaterPlatform.desktop.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/updater/AppUpdaterPlatform.desktop.kt
+index abb3471..7d26af2 100644
+--- a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/updater/AppUpdaterPlatform.desktop.kt
++++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/updater/AppUpdaterPlatform.desktop.kt
+@@ -50,8 +50,9 @@ actual object AppUpdaterPlatform {
+     // A Flatpak cannot install anything for itself: the sandbox has no write
+     // access to /app and the manifest grants no talk-name for the host Flatpak
+     // service, so the update belongs to the user's store, not to this dialog.
++    // The official installer would replace this build and its narration.
+     actual val isSupported: Boolean
+-        get() = currentOs != DesktopUpdaterOs.UNKNOWN && linuxInstallMethod != LinuxInstallMethod.FLATPAK
++        get() = false
+ 
+     actual val releaseSource: AppUpdateReleaseSource = AppUpdateReleaseSource(
+         owner = "NuvioMedia",
+diff --git a/composeApp/src/desktopMain/resources/narration/doc-tieng-viet.ps1 b/composeApp/src/desktopMain/resources/narration/doc-tieng-viet.ps1
+new file mode 100644
+index 0000000..0094003
+--- /dev/null
++++ b/composeApp/src/desktopMain/resources/narration/doc-tieng-viet.ps1
+@@ -0,0 +1,66 @@
++# Reads lines aloud with a Windows voice. Started by Nuvio, ends when Nuvio closes the input.
++# In:  S|id|rate|base64 text   speak after the lines already waiting
++#      X                       stop and forget the waiting lines
++# Out: R|voice name, N (no voice for the language), B|id when a line begins, E|id when it ends
++param([string]$Language = '42A')
++$ErrorActionPreference = 'Stop'
++[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
++$out = [Console]::Out
++function Send([string]$text) { $out.WriteLine($text); $out.Flush() }
++
++# The voices added in Windows settings are only listed under Speech_OneCore.
++$token = $null
++foreach ($root in @(
++    'HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech_OneCore\Voices',
++    'HKEY_CURRENT_USER\SOFTWARE\Microsoft\Speech_OneCore\Voices',
++    'HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech\Voices')) {
++    try {
++        $category = New-Object -ComObject SAPI.SpObjectTokenCategory
++        $category.SetId($root, $false)
++        $found = $category.EnumerateTokens("Language=$Language", '')
++        if ($found.Count -gt 0) { $token = $found.Item(0); break }
++    } catch { }
++}
++if ($null -eq $token) { Send 'N'; exit 0 }
++
++$voice = New-Object -ComObject SAPI.SpVoice
++$voice.Voice = $token
++Send ('R|' + $token.GetDescription(0))
++
++$reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), [System.Text.Encoding]::UTF8)
++$next = $reader.ReadLineAsync()
++$waiting = New-Object System.Collections.Queue
++$current = $null
++while ($true) {
++    if ($next.IsCompleted) {
++        $line = $next.Result
++        if ($null -eq $line) { break }
++        $next = $reader.ReadLineAsync()
++        $parts = $line.Split('|')
++        if ($parts[0] -eq 'X') {
++            $waiting.Clear()
++            if ($null -ne $current) {
++                [void]$voice.Speak('', 3)
++                Send "E|$current"
++                $current = $null
++            }
++        } elseif ($parts[0] -eq 'S' -and $parts.Length -eq 4) {
++            $waiting.Enqueue($parts)
++        }
++        continue
++    }
++    if ($null -ne $current -and $voice.WaitUntilDone(0)) {
++        Send "E|$current"
++        $current = $null
++    }
++    if ($null -eq $current -and $waiting.Count -gt 0) {
++        $item = $waiting.Dequeue()
++        $current = $item[1]
++        Send "B|$current"
++        $voice.Rate = [int]$item[2]
++        # 1 = return at once, 16 = plain text, never markup
++        [void]$voice.Speak([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($item[3])), 17)
++    }
++    Start-Sleep -Milliseconds 15
++}
++[void]$voice.Speak('', 3)
+diff --git a/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/narration/NarrationTest.kt b/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/narration/NarrationTest.kt
+new file mode 100644
+index 0000000..344a309
+--- /dev/null
++++ b/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/narration/NarrationTest.kt
+@@ -0,0 +1,52 @@
++package com.nuvio.app.features.narration
++
++import java.util.concurrent.CountDownLatch
++import java.util.concurrent.TimeUnit
++import kotlin.test.Test
++import kotlin.test.assertEquals
++import kotlin.test.assertFalse
++import kotlin.test.assertTrue
++
++class NarrationTest {
++    @Test
++    fun cleansMarkupAndSoundDescriptions() {
++        assertEquals("Chào anh. Đi thôi!", NarrationText.clean("<i>- Chào anh.</i>\n- [nhạc] Đi thôi! ♪"))
++        assertEquals("", NarrationText.clean("[tiếng súng]"))
++    }
++
++    @Test
++    fun readsOnlyVietnamese() {
++        val detector = VietnameseDetector()
++        assertFalse(detector.accepts("Let's go."))
++        assertTrue(detector.accepts("Đi thôi."))
++        assertTrue(detector.accepts("Anh."))
++        assertFalse(NarrationText.looksVietnamese("À bientôt, ça va très bien"))
++    }
++
++    @Test
++    fun turnsSpeedIntoWindowsRate() {
++        assertEquals(listOf(0, 1, 6, 10), listOf(1f, 1.1f, 1.9f, 3f).map(NarrationText::windowsRate))
++    }
++
++    /** Needs a real Windows voice, so it only runs where the build asks for it. */
++    @Test
++    fun windowsVoiceSpeaksAndReportsTheEnd() {
++        val language = System.getenv("NUVIO_TEST_VOICE") ?: return
++        val ready = CountDownLatch(1)
++        val began = CountDownLatch(1)
++        val ended = CountDownLatch(1)
++        val voice = WindowsVoice(
++            onSpeakingChanged = { if (it) began.countDown() else ended.countDown() },
++            onState = { state, name -> println("voice=$state $name"); if (state == WindowsVoice.State.READY) ready.countDown() },
++            language = language,
++        )
++        try {
++            assertTrue(ready.await(60, TimeUnit.SECONDS), "state ${voice.state}")
++            voice.speak("Xin chào, đây là giọng thuyết minh.")
++            assertTrue(began.await(20, TimeUnit.SECONDS), "never began")
++            assertTrue(ended.await(40, TimeUnit.SECONDS), "never ended")
++        } finally {
++            voice.close()
++        }
++    }
++}
+diff --git a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.ios.kt b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.ios.kt
+new file mode 100644
+index 0000000..6d66190
+--- /dev/null
++++ b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.ios.kt
+@@ -0,0 +1,6 @@
++package com.nuvio.app.features.settings
++
++import androidx.compose.runtime.Composable
++
++@Composable
++internal actual fun NarrationSettingsSection(isTablet: Boolean) = Unit

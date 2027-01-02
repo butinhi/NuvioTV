@@ -1,0 +1,83 @@
+name: Build Nuvio Windows
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    env:
+      WEBVIEW2_VERSION: 1.0.4078.44
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: desktop
+          path: sua
+      - name: Read the NuvioDesktop version
+        id: source
+        shell: bash
+        run: echo "commit=$(tr -d '\r\n' < sua/desktop/NUVIO_DESKTOP_COMMIT)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v6
+        with:
+          repository: NuvioMedia/NuvioDesktop
+          ref: ${{ steps.source.outputs.commit }}
+          persist-credentials: false
+          path: nuvio
+      - name: Add the narration
+        shell: bash
+        working-directory: nuvio
+        run: |
+          git apply --verbose --ignore-whitespace ../sua/desktop/thuyet-minh.patch
+          git lfs pull --include="composeApp/src/desktopMain/native/windows/runtime/**" --exclude=""
+          size=$(wc -c < composeApp/src/desktopMain/native/windows/runtime/libmpv-2.dll)
+          (( size > 1000000 ))
+          # No account server: the official keys belong to the Nuvio project, so this build is for use without an account.
+          printf 'NUVIO_SUPABASE_URL=https://khong-dang-nhap.invalid\nNUVIO_SUPABASE_ANON_KEY=none\n' > local.properties
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Install WebView2 SDK
+        shell: pwsh
+        run: |
+          nuget install Microsoft.Web.WebView2 -Version $env:WEBVIEW2_VERSION -OutputDirectory "$env:RUNNER_TEMP\nuget" -DirectDownload -NonInteractive -NoCache
+          $root = Join-Path $env:RUNNER_TEMP "nuget\Microsoft.Web.WebView2.$env:WEBVIEW2_VERSION"
+          if (-not (Test-Path "$root\build\native\x64\WebView2Loader.dll.lib")) { throw "WebView2 SDK missing" }
+          "WEBVIEW2_ROOT=$root" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Build MSI
+        shell: pwsh
+        working-directory: nuvio
+        run: |
+          & .\gradlew.bat :composeApp:packageReleaseMsi "-Pnuvio.webview2.dir=$env:WEBVIEW2_ROOT" "-Pcompose.desktop.packaging.checkJdkVendor=false" --no-configuration-cache --no-daemon --stacktrace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $msi = Get-ChildItem composeApp\build\compose\release-msis -Filter *.msi | Select-Object -First 1
+          $version = ((Get-Content composeApp\Configuration\DesktopVersion.properties | Select-String '^VERSION_NAME=').Line -split '=')[1].Trim()
+          Copy-Item $msi.FullName "$env:RUNNER_TEMP\Nuvio-Windows-thuyet-minh-$version.msi"
+          Get-ChildItem $env:RUNNER_TEMP -Filter *.msi | Format-List Name, Length
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: ${{ runner.temp }}/Nuvio-Windows-*.msi
+          archive: false
+          retention-days: 14
+          if-no-files-found: error
+      # Tests come after the upload, and speak with a real Windows voice.
+      - name: Add the Vietnamese voice
+        id: voice
+        shell: powershell
+        run: |
+          $code = '409'
+          try {
+            Add-WindowsCapability -Online -Name 'Language.TextToSpeech~~~vi-VN~0.0.1.0' -ErrorAction Stop | Out-String | Write-Host
+            if (Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Speech_OneCore\Voices\Tokens' -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'viVN' }) { $code = '42A' }
+          } catch { Write-Host "No Vietnamese voice on this machine: $_" }
+          Write-Host "voice language: $code"
+          "NUVIO_TEST_VOICE=$code" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Test the narration
+        shell: pwsh
+        working-directory: nuvio
+        run: |
+          & .\gradlew.bat :composeApp:desktopTest --tests "com.nuvio.app.features.narration.*" "-Pnuvio.webview2.dir=$env:WEBVIEW2_ROOT" --no-configuration-cache --no-daemon --info 2>&1 | Tee-Object test.log | Select-String 'NarrationTest|voice=|e: |FAILED|BUILD|AssertionError'
+          exit $LASTEXITCODE
