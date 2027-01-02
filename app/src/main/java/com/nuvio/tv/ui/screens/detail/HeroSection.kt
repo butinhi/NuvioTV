@@ -1,5 +1,7 @@
 package com.nuvio.tv.ui.screens.detail
 
+import androidx.compose.ui.unit.sp
+import com.nuvio.tv.ui.components.TitleLogoText
 import com.nuvio.tv.core.util.formatRuntimeMinutes
 import com.nuvio.tv.ui.theme.NuvioMotion
 
@@ -256,11 +258,12 @@ fun HeroContentSection(
                     enter = fadeIn(tween(NuvioMotion.tokens.durations.overlay)),
                     exit = fadeOut(tween(NuvioMotion.tokens.durations.overlay))
                 ) {
-                    Text(
+                    TitleLogoText(
                         text = meta.name,
-                        style = MaterialTheme.typography.displayMedium,
-                        color = NuvioTheme.colors.TextPrimary,
-                        modifier = Modifier.padding(bottom = NuvioTheme.spacing.sm)
+                        fontSize = 44.sp,
+                        modifier = Modifier
+                            .fillMaxWidth(0.6f)
+                            .padding(bottom = NuvioTheme.spacing.sm)
                     )
                 }
             }

@@ -1,5 +1,7 @@
 package com.nuvio.tv.ui.screens.player
 
+import androidx.compose.ui.unit.sp
+import com.nuvio.tv.ui.components.TitleLogoText
 import com.nuvio.tv.ui.theme.NuvioMotion
 
 import com.nuvio.tv.ui.theme.NuvioTheme
@@ -201,12 +203,10 @@ fun LoadingOverlay(
                             }
                         }
                     } else if (!title.isNullOrBlank()) {
-                        Text(
+                        TitleLogoText(
                             text = title,
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = Color.White,
+                            fontSize = 36.sp,
                             textAlign = TextAlign.Center,
-                            maxLines = 2,
                             modifier = Modifier
                                 .padding(horizontal = NuvioTheme.spacing.xl)
                                 .graphicsLayer {

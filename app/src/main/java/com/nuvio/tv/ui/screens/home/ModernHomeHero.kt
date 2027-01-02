@@ -1,5 +1,7 @@
 package com.nuvio.tv.ui.screens.home
 
+import androidx.compose.ui.unit.sp
+import com.nuvio.tv.ui.components.TitleLogoText
 import com.nuvio.tv.ui.theme.NuvioMotion
 
 import com.nuvio.tv.ui.theme.NuvioTheme
@@ -786,7 +788,6 @@ private fun HeroTitleContent(
     val imdbMetaSpacing = NuvioTheme.spacing.xs * metaScale
     val context = LocalContext.current
     val density = LocalDensity.current
-    val headlineLarge = MaterialTheme.typography.headlineLarge
     val labelMedium = MaterialTheme.typography.labelMedium
     val bodyMedium = MaterialTheme.typography.bodyMedium
     val logoMaxWidthPx = remember(density) { with(density) { 220.dp.roundToPx() } }
@@ -809,12 +810,6 @@ private fun HeroTitleContent(
         animationSpec = tween(durationMillis = 480),
         label = "heroMetaFade"
     )
-    val scaledTitleStyle = remember(headlineLarge, titleScale) {
-        headlineLarge.copy(
-            fontSize = headlineLarge.fontSize * titleScale,
-            lineHeight = headlineLarge.lineHeight * titleScale
-        )
-    }
     val scaledDescriptionStyle = remember(bodyMedium, descriptionScale) {
         bodyMedium.copy(
             fontSize = bodyMedium.fontSize * descriptionScale,
@@ -841,12 +836,9 @@ private fun HeroTitleContent(
                 alignment = Alignment.CenterStart
             )
         } else if (preview.title.isNotBlank()) {
-            NuvioFastText(
+            TitleLogoText(
                 text = preview.title,
-                style = scaledTitleStyle,
-                color = NuvioTheme.colors.TextPrimary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+                fontSize = 34.sp * titleScale
             )
         }
 

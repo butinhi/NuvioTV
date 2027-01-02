@@ -2,6 +2,7 @@
 
 package com.nuvio.tv.ui.screens.home
 
+import com.nuvio.tv.ui.components.TitleLogoText
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 import android.view.KeyEvent as AndroidKeyEvent
@@ -1305,7 +1306,6 @@ private fun ModernCarouselCard(
     val longPressKeyTracker = rememberLongPressKeyTracker()
     val backgroundCardColor = NuvioTheme.colors.BackgroundCard
     val focusRingBorder = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)
-    val titleMedium = MaterialTheme.typography.titleMedium
     val backgroundPainter = remember(backgroundCardColor) { ColorPainter(backgroundCardColor) }
     val focusedBorder = remember(cardShape, focusRingBorder) {
         Border(
@@ -1327,9 +1327,6 @@ private fun ModernCarouselCard(
             enabled = payload.focusGlowEnabled
         )
         else -> Glow.None
-    }
-    val titleStyle = remember(titleMedium) {
-        titleMedium.copy(fontWeight = FontWeight.Medium)
     }
     val titleSmall = MaterialTheme.typography.titleSmall
     val labelTitleStyle = remember(titleSmall) { titleSmall.posterTitleStyle() }
@@ -1528,15 +1525,9 @@ private fun ModernCarouselCard(
                     alignment = Alignment.CenterStart
                 )
             } else if ((useLandscapeOverlayTreatment || isBackdropExpanded) && !isCollectionFolder && !(useLandscapeAsExpanded && !trailerFirstFrameRendered) && (effectiveIgnoreLandscapePoster || item.metaPreview?.landscapePoster.isNullOrBlank() || customPosterLoadFailed)) {
-                val overlayTitleStyle = remember(item.title, titleStyle) {
-                    titleStyle.copy(textDirection = item.title.contentTextDirection())
-                }
-                NuvioFastText(
+                TitleLogoText(
                     text = item.title,
-                    style = overlayTitleStyle,
-                    color = Color.White,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    fontSize = 17.sp,
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .fillMaxWidth(0.62f)

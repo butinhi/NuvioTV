@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.components
 
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -366,13 +367,7 @@ private fun HeroCarouselSlide(
                     alignment = Alignment.CenterStart
                 )
             } else {
-                Text(
-                    text = item.name,
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = NuvioTheme.colors.TextPrimary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                TitleLogoText(text = item.name, fontSize = 34.sp)
             }
 
             if (leadingMetaText.isNotBlank() || trailingMetadata.isNotEmpty() || showImdbInPrimary) {

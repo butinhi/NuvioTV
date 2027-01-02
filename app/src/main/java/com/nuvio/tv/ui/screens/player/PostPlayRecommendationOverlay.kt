@@ -5,6 +5,8 @@
 
 package com.nuvio.tv.ui.screens.player
 
+import androidx.compose.ui.unit.sp
+import com.nuvio.tv.ui.components.TitleLogoText
 import com.nuvio.tv.ui.util.isRtlLayout
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.annotation.RawRes
@@ -556,16 +558,9 @@ private fun PostPlayRecommendationSummary(
                     },
                     label = "postPlayRecommendationTitleSize"
                 ) { trailerPlaying ->
-                    Text(
+                    TitleLogoText(
                         text = displayedRecommendation.title,
-                        style = if (trailerPlaying) {
-                            MaterialTheme.typography.headlineMedium
-                        } else {
-                            MaterialTheme.typography.displayMedium
-                        },
-                        color = NuvioTheme.colors.TextPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        fontSize = if (trailerPlaying) 28.sp else 42.sp
                     )
                 }
             }

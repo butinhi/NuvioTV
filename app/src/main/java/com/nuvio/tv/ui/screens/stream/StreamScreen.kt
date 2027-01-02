@@ -2,6 +2,8 @@
 
 package com.nuvio.tv.ui.screens.stream
 
+import androidx.compose.ui.unit.sp
+import com.nuvio.tv.ui.components.TitleLogoText
 import com.nuvio.tv.ui.util.towardEnd
 import com.nuvio.tv.ui.util.isRtlLayout
 import android.content.Intent
@@ -741,12 +743,10 @@ private fun LeftContentSection(
                     alignment = Alignment.Center
                 )
             } else {
-                Text(
+                TitleLogoText(
                     text = title,
-                    style = MaterialTheme.typography.displaySmall,
-                    color = NuvioTheme.colors.TextPrimary,
+                    fontSize = 36.sp,
                     maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center
                 )
             }
