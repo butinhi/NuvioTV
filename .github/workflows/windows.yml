@@ -19,12 +19,20 @@ jobs:
         id: source
         shell: bash
         run: echo "commit=$(tr -d '\r\n' < sua/desktop/NUVIO_DESKTOP_COMMIT)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v6
-        with:
-          repository: NuvioMedia/NuvioDesktop
-          ref: ${{ steps.source.outputs.commit }}
-          persist-credentials: false
-          path: nuvio
+      # actions/checkout stops on a submodule the project lists without an address, so fetch with plain git.
+      - name: Get the NuvioDesktop source
+        shell: bash
+        env:
+          COMMIT: ${{ steps.source.outputs.commit }}
+          GIT_LFS_SKIP_SMUDGE: '1'
+        run: |
+          git config --global core.longpaths true
+          git init -q nuvio
+          cd nuvio
+          git remote add origin https://github.com/NuvioMedia/NuvioDesktop.git
+          git fetch -q --depth 1 origin "$COMMIT"
+          git checkout -q FETCH_HEAD
+          git log -1 --format='%H %ad'
       - name: Add the narration
         shell: bash
         working-directory: nuvio
