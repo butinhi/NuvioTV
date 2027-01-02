@@ -6891,12 +6891,18 @@ index a171ca7..06d96d4 100644
      override fun setSubtitleDelayMs(delayMs: Int) {
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.desktop.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.desktop.kt
 new file mode 100644
-index 0000000..5986d26
+index 0000000..d4be461
 --- /dev/null
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.desktop.kt
-@@ -0,0 +1,293 @@
+@@ -0,0 +1,301 @@
 +package com.nuvio.app.features.settings
 +
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.heightIn
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.ui.unit.dp
 +import androidx.compose.foundation.layout.fillMaxWidth
 +import androidx.compose.foundation.text.KeyboardActions
 +import androidx.compose.material3.MaterialTheme
@@ -7043,16 +7049,18 @@ index 0000000..5986d26
 +
 +    if (choosingVoice) {
 +        DialogSurface(onDismissRequest = { choosingVoice = false }, title = "Giọng đọc") {
-+            NarrationVoice.entries.forEach { voice ->
-+                DialogOption(
-+                    text = voice.label,
-+                    description = voice.note,
-+                    selected = voice == state.voice,
-+                    onClick = {
-+                        NarrationSettings.setVoice(voice)
-+                        choosingVoice = false
-+                    },
-+                )
++            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
++                NarrationVoice.entries.forEach { voice ->
++                    DialogOption(
++                        text = voice.label,
++                        description = voice.note,
++                        selected = voice == state.voice,
++                        onClick = {
++                            NarrationSettings.setVoice(voice)
++                            choosingVoice = false
++                        },
++                    )
++                }
 +            }
 +        }
 +    }

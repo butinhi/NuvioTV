@@ -1,0 +1,48 @@
+name: Xem thu Windows
+on:
+  workflow_dispatch:
+    inputs:
+      run: { required: true, type: string }
+      clicks: { description: 'x,y;x,y', default: '', type: string }
+permissions:
+  actions: read
+  contents: read
+jobs:
+  look:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.run }}
+          CLICKS: ${{ inputs.clicks }}
+        run: |
+          $dir = "$env:RUNNER_TEMP\msi"; New-Item -ItemType Directory $dir | Out-Null
+          $id = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:RUN/artifacts" --jq '.artifacts[]|select(.name|endswith(\".msi\"))|.id'
+          cmd /c "gh api repos/$env:GITHUB_REPOSITORY/actions/artifacts/$id/zip > $dir\a.msi"
+          $p = Start-Process msiexec.exe -ArgumentList "/i $dir\a.msi /qn /norestart" -Wait -PassThru
+          Write-Host "install $($p.ExitCode) size $((Get-Item $dir\a.msi).Length)"
+          $exe = Get-ChildItem "$env:ProgramFiles\Nuvio*", "$env:LOCALAPPDATA\Nuvio*", "$env:LOCALAPPDATA\Programs" -Recurse -Filter Nuvio.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          $env:SKIKO_RENDER_API = 'SOFTWARE'
+          $app = Start-Process $exe.FullName -PassThru
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type 'using System;using System.Runtime.InteropServices;public class M{[DllImport("user32.dll")]public static extern bool SetCursorPos(int x,int y);[DllImport("user32.dll")]public static extern void mouse_event(uint f,int x,int y,int d,int e);}'
+          function Shot($n) {
+            $a = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $b = New-Object System.Drawing.Bitmap $a.Width, $a.Height
+            [System.Drawing.Graphics]::FromImage($b).CopyFromScreen($a.Location, [System.Drawing.Point]::Empty, $a.Size)
+            $m = New-Object IO.MemoryStream; $b.Save($m, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+            $t = [Convert]::ToBase64String($m.ToArray())
+            Write-Host "size $($a.Width)x$($a.Height)"
+            for ($i = 0; $i -lt $t.Length; $i += 4000) { Write-Host ("IMG$n|" + $t.Substring($i, [Math]::Min(4000, $t.Length - $i))) }
+          }
+          Start-Sleep 45; Shot 0
+          $n = 1
+          foreach ($c in $env:CLICKS.Split(';')) { if (-not $c) { continue }
+            $v = $c.Split(',')
+            if ($v[0] -eq 'w') { [M]::mouse_event(0x800, 0, 0, [int]$v[1], 0) }
+            elseif ($v[0] -eq 'k') { [System.Windows.Forms.SendKeys]::SendWait($v[1]) }
+            else { [void][M]::SetCursorPos([int]$v[0], [int]$v[1]); Start-Sleep -Milliseconds 200; [M]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 80; [M]::mouse_event(4, 0, 0, 0, 0) }
+            Start-Sleep 6; Shot $n; $n++ }
+          Write-Host "running: $(-not $app.HasExited)"
