@@ -1,5 +1,5 @@
 diff --git a/composeApp/build.gradle.kts b/composeApp/build.gradle.kts
-index e1c7c8c..3f22805 100644
+index e1c7c8c..5278fc6 100644
 --- a/composeApp/build.gradle.kts
 +++ b/composeApp/build.gradle.kts
 @@ -489,7 +489,9 @@ val desktopReleaseVersionCode = (
@@ -13,6 +13,15 @@ index e1c7c8c..3f22805 100644
  val windowsMsiUpgradeUuid = "395990ee-9b8a-3548-922c-e7a23a495b8d"
  val iosDistribution = (
      providers.gradleProperty("nuvio.ios.distribution").orNull
+@@ -1594,6 +1596,8 @@ compose.desktop {
+             if (isMacHost) {
+                 appResourcesRootDir.set(macosPlayerAppResourcesRoot)
+             }
++            // The built-in Vietnamese voices: <folder>/windows-x64/vivut.
++            System.getenv("NUVIO_VOICE_RESOURCES")?.takeIf { isWindowsHost && it.isNotBlank() }?.let { appResourcesRootDir.set(File(it)) }
+             modules(
+                 "java.instrument",
+                 "java.management",
 diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.android.kt
 new file mode 100644
 index 0000000..6d66190
@@ -5695,9 +5704,166 @@ index 86cb9ef..b82c51b 100644
          SettingsSection(
              title = stringResource(Res.string.settings_playback_page_subtitles),
              isTablet = isTablet,
+diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/LineVoice.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/LineVoice.kt
+new file mode 100644
+index 0000000..c124070
+--- /dev/null
++++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/LineVoice.kt
+@@ -0,0 +1,29 @@
++package com.nuvio.app.features.narration
++
++/** A voice that hands over the sound of a whole line, so it can be made before the line appears. */
++internal interface LineVoice : AutoCloseable {
++    /** How far ahead lines are worth preparing. */
++    val aheadMs: Long
++
++    fun isReady(text: String): Boolean
++
++    /** Prepares a line that comes later. Returns false when that is not possible right now. */
++    suspend fun prepare(text: String, speed: Float): Boolean
++
++    /** The sound of a line that is shown now, or null when it cannot be had in time. */
++    suspend fun sound(text: String, speed: Float): ByteArray?
++
++    override fun close() = Unit
++}
++
++/** Takes over line by line with [backup] whenever [first] has no sound, for example without a connection. */
++internal class BackedUpVoice(private val first: LineVoice, private val backup: LineVoice) : LineVoice {
++    override val aheadMs get() = first.aheadMs
++    override fun isReady(text: String) = first.isReady(text)
++    override suspend fun prepare(text: String, speed: Float) = first.prepare(text, speed)
++    override suspend fun sound(text: String, speed: Float) = first.sound(text, speed) ?: backup.sound(text, speed)
++    override fun close() {
++        first.close()
++        backup.close()
++    }
++}
+diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/LocalVoice.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/LocalVoice.kt
+new file mode 100644
+index 0000000..3af2608
+--- /dev/null
++++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/LocalVoice.kt
+@@ -0,0 +1,116 @@
++package com.nuvio.app.features.narration
++
++import co.touchlab.kermit.Logger
++import java.io.File
++import java.io.Writer
++import java.util.Base64
++import java.util.concurrent.ConcurrentHashMap
++import kotlin.concurrent.thread
++import kotlinx.coroutines.CompletableDeferred
++import kotlinx.coroutines.Deferred
++import kotlinx.coroutines.withTimeoutOrNull
++import kotlinx.serialization.json.buildJsonObject
++import kotlinx.serialization.json.put
++
++/** The ViVut voices that come with the app. They need no connection, no key and no Windows voice. */
++internal class LocalVoice(private val name: String, directory: File? = installedDirectory()) : LineVoice {
++    override val aheadMs = 30_000L
++    val isInstalled = directory != null
++
++    private val lock = Any()
++    private val ready = LinkedHashMap<String, Deferred<ByteArray?>>()
++    private val waiting = ConcurrentHashMap<String, CompletableDeferred<ByteArray?>>()
++    private var nextId = 0L
++    private var process: Process? = null
++    private var input: Writer? = null
++
++    @Volatile
++    private var stopped = directory == null
++
++    init {
++        if (directory != null) {
++            runCatching {
++                val started = ProcessBuilder(File(directory, program()).path, File(directory, "doc.mjs").path, name)
++                    .directory(directory)
++                    .redirectError(ProcessBuilder.Redirect.DISCARD)
++                    .start()
++                process = started
++                input = started.outputStream.writer(Charsets.UTF_8)
++                thread(name = "nuvio-vivut", isDaemon = true) {
++                    runCatching { started.inputStream.bufferedReader(Charsets.US_ASCII).forEachLine(::handle) }
++                    giveUp()
++                }
++            }.onFailure {
++                log.w(it) { "ViVut did not start" }
++                giveUp()
++            }
++        }
++    }
++
++    private fun handle(line: String) {
++        if ('|' !in line) return
++        val sound = line.substringAfter('|').takeIf { it.isNotEmpty() }?.let(Base64.getDecoder()::decode)
++        waiting.remove(line.substringBefore('|'))?.complete(sound)
++    }
++
++    private fun giveUp() {
++        stopped = true
++        waiting.keys.toList().forEach { waiting.remove(it)?.complete(null) }
++    }
++
++    override fun isReady(text: String) = synchronized(lock) { text in ready }
++
++    override suspend fun prepare(text: String, speed: Float): Boolean = request(text, speed)?.await() != null
++
++    override suspend fun sound(text: String, speed: Float): ByteArray? =
++        request(text, speed)?.let { withTimeoutOrNull(PATIENCE_MS) { it.await() } }
++
++    private fun request(text: String, speed: Float): Deferred<ByteArray?>? {
++        synchronized(lock) {
++            ready[text]?.let { return it }
++            if (stopped) return null
++            val id = (nextId++).toString()
++            val sound = CompletableDeferred<ByteArray?>()
++            waiting[id] = sound
++            val line = buildJsonObject {
++                put("id", id)
++                    put("text", text)
++                put("speed", speed)
++            }
++            val sent = runCatching {
++                input?.apply {
++                    write("$line\n")
++                    flush()
++                }
++            }.getOrNull()
++            if (sent == null || stopped) {
++                waiting.remove(id)
++                sound.complete(null)
++                return null
++            }
++            ready[text] = sound
++            while (ready.size > KEPT_LINES) ready.remove(ready.keys.first())
++            return sound
++        }
++    }
++
++    override fun close() {
++        stopped = true
++        runCatching { input?.close() }
++        process?.destroy()
++        giveUp()
++    }
++
++    companion object {
++        // Starting takes about a second, which only the very first line may have to wait for.
++        private const val PATIENCE_MS = 4_000L
++        private const val KEPT_LINES = 80
++        private val log = Logger.withTag("LocalVoice")
++
++        private fun program() = if (System.getProperty("os.name").orEmpty().contains("win", true)) "node.exe" else "node"
++
++        internal fun installedDirectory(): File? =
++            (System.getProperty("compose.application.resources.dir")?.let { File(it, "vivut") } ?: System.getenv("NUVIO_VIVUT_DIR")?.let(::File))
++                ?.takeIf { File(it, program()).isFile && File(it, "doc.mjs").isFile }
++    }
++}
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/NarrationSettings.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/NarrationSettings.kt
 new file mode 100644
-index 0000000..c8b2f2d
+index 0000000..cebb454
 --- /dev/null
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/NarrationSettings.kt
 @@ -0,0 +1,128 @@
@@ -5753,7 +5919,7 @@ index 0000000..c8b2f2d
 +            enabled = store.getBoolean(ENABLED) ?: false,
 +            filmVolume = (store.getFloat(FILM_VOLUME)?.toInt() ?: 60).coerceIn(0, 100),
 +            hideSubtitles = store.getBoolean(HIDE_SUBTITLES) ?: false,
-+            voice = NarrationVoice.entries.firstOrNull { it.name == store.getString(VOICE) } ?: NarrationVoice.FEMALE,
++            voice = NarrationVoice.entries.firstOrNull { it.name == store.getString(VOICE) } ?: NarrationVoice.BAO_TRANG,
 +            pass = store.getString(PASS)?.takeIf { it.isNotBlank() },
 +        ),
 +    )
@@ -5904,10 +6070,10 @@ index 0000000..7247400
 +}
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/Narrator.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/Narrator.kt
 new file mode 100644
-index 0000000..c366e71
+index 0000000..ef86642
 --- /dev/null
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/Narrator.kt
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,90 @@
 +package com.nuvio.app.features.narration
 +
 +import kotlinx.coroutines.CoroutineScope
@@ -5916,16 +6082,31 @@ index 0000000..c366e71
 +import kotlinx.coroutines.delay
 +import kotlinx.coroutines.launch
 +
-+internal enum class NarrationVoice(val label: String, val neuralName: String?) {
-+    FEMALE("Nữ · Hoài My", "vi-VN-HoaiMyNeural"),
-+    MALE("Nam · Nam Minh", "vi-VN-NamMinhNeural"),
-+    WINDOWS("An · giọng có sẵn của Windows", null),
++internal enum class NarrationVoice(val label: String, val note: String, val localName: String?, val neuralName: String? = null) {
++    BAO_TRANG("Nữ miền Bắc · Bảo Trang", "Tự nhiên hơn, đọc được tên tiếng Anh, không cần mạng", "bao-trang"),
++    KIM_OANH("Nữ miền Nam · Kim Oanh", "Tự nhiên hơn, đọc được tên tiếng Anh, không cần mạng", "kim-oanh"),
++    TIEN_DAT("Nam miền Bắc · Tiến Đạt", "Tự nhiên hơn, đọc được tên tiếng Anh, không cần mạng", "tien-dat"),
++    GIA_HUY("Nam miền Nam · Gia Huy", "Tự nhiên hơn, đọc được tên tiếng Anh, không cần mạng", "gia-huy"),
++    MAI_ANH("Nữ miền Bắc · Mai Anh", "Giọng nhẹ, rõ chữ, không cần mạng", "mai-anh"),
++    KIM_THANH("Nữ miền Nam · Kim Thanh", "Giọng nhẹ, rõ chữ, không cần mạng", "kim-thanh"),
++    DUC_TRI("Nam miền Bắc · Đức Trí", "Giọng nhẹ, rõ chữ, không cần mạng", "duc-tri"),
++    ADAM("Nam miền Nam · Adam", "Giọng nhẹ, rõ chữ, không cần mạng", "adam"),
++    FEMALE("Nữ · Hoài My", "Cần mạng và khóa Azure", "bao-trang", "vi-VN-HoaiMyNeural"),
++    MALE("Nam · Nam Minh", "Cần mạng và khóa Azure", "tien-dat", "vi-VN-NamMinhNeural"),
++    WINDOWS("An · giọng của Windows", "Phải thêm vào Windows trước", null),
++    ;
++
++    /** An online voice gives way to the built-in one of the same gender. */
++    fun open(scope: CoroutineScope): LineVoice? {
++        val local = localName?.let { LocalVoice(it) } ?: return null
++        return if (neuralName == null) local else BackedUpVoice(NeuralVoice(scope, neuralName), local)
++    }
 +}
 +
-+/** Reads lines in order with the chosen natural voice, and with the Windows voice whenever that one is not available. */
++/** Reads lines in order with the chosen voice, and with the Windows voice whenever that one is not available. */
 +internal class Narrator(
 +    scope: CoroutineScope,
-+    private val neural: NeuralVoice?,
++    private val neural: LineVoice?,
 +    private val windows: WindowsVoice,
 +    private val onStarted: () -> Unit,
 +    private val play: (ByteArray, () -> Boolean) -> Boolean = ::playSpeech,
@@ -5956,7 +6137,7 @@ index 0000000..c366e71
 +        }
 +    }
 +
-+    private suspend fun read(voice: NeuralVoice, line: Line) {
++    private suspend fun read(voice: LineVoice, line: Line) {
 +        if (line.round != round) return
 +        val sound = voice.sound(line.text, line.speed)
 +        if (line.round == round) {
@@ -5985,10 +6166,10 @@ index 0000000..c366e71
 +}
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/NeuralVoice.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/NeuralVoice.kt
 new file mode 100644
-index 0000000..cfbe7b3
+index 0000000..19ff7b5
 --- /dev/null
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/NeuralVoice.kt
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,138 @@
 +package com.nuvio.app.features.narration
 +
 +import co.touchlab.kermit.Logger
@@ -6012,7 +6193,9 @@ index 0000000..cfbe7b3
 +    private val name: String,
 +    private val access: SpeechAccess = SpeechAccess(),
 +    private val now: () -> Long = System::currentTimeMillis,
-+) {
++) : LineVoice {
++    override val aheadMs = 5 * 60_000L
++
 +    enum class Problem { NO_KEY, UNAVAILABLE }
 +
 +    private val lock = Any()
@@ -6025,16 +6208,16 @@ index 0000000..cfbe7b3
 +        private set
 +
 +    /** Prepares a line that comes later. Returns false when it has to wait for the next free request. */
-+    suspend fun prepare(text: String, speed: Float): Boolean {
++    override suspend fun prepare(text: String, speed: Float): Boolean {
 +        val job = request(text, speed, spare = SPARE_REQUESTS) ?: return false
 +        job.await()
 +        return true
 +    }
 +
-+    fun isReady(text: String): Boolean = synchronized(lock) { text in ready }
++    override fun isReady(text: String): Boolean = synchronized(lock) { text in ready }
 +
 +    /** The sound of a line that is shown now, or null when it cannot be had in time. */
-+    suspend fun sound(text: String, speed: Float): ByteArray? =
++    override suspend fun sound(text: String, speed: Float): ByteArray? =
 +        request(text, speed, spare = 0)?.let { withTimeoutOrNull(PATIENCE_MS) { it.await() } }
 +
 +    private fun request(text: String, speed: Float, spare: Int): Deferred<ByteArray?>? = synchronized(lock) {
@@ -6127,10 +6310,10 @@ index 0000000..cfbe7b3
 +}
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/PlayerNarration.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/PlayerNarration.kt
 new file mode 100644
-index 0000000..7c6e694
+index 0000000..817c394
 --- /dev/null
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/PlayerNarration.kt
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,129 @@
 +package com.nuvio.app.features.narration
 +
 +import com.nuvio.app.features.player.desktop.NativePlayerController
@@ -6161,7 +6344,7 @@ index 0000000..7c6e694
 +        val windows = WindowsVoice(onSpeakingChanged = { speaking -> if (speaking) started.value = true })
 +        try {
 +            coroutineScope {
-+                val neural = choice.neuralName?.let { NeuralVoice(this, it) }
++                val neural = choice.open(this)
 +                val narrator = Narrator(this, neural, windows, onStarted = { started.value = true })
 +                val progress = Progress()
 +                launch { keepFilmVolume(controller, started) }
@@ -6170,6 +6353,7 @@ index 0000000..7c6e694
 +                    follow(controller, narrator, windows, neural != null, progress)
 +                } finally {
 +                    narrator.stop()
++                    neural?.close()
 +                }
 +            }
 +        } finally {
@@ -6192,8 +6376,8 @@ index 0000000..7c6e694
 +    var lines = UpcomingLines.NONE
 +}
 +
-+/** Makes the sound of the coming lines, nearest first, as fast as the free plan allows. */
-+private suspend fun prepareLines(voice: NeuralVoice, progress: Progress) = coroutineScope {
++/** Makes the sound of the coming lines, nearest first. */
++private suspend fun prepareLines(voice: LineVoice, progress: Progress) = coroutineScope {
 +    var loaded: String? = null
 +    while (isActive) {
 +        val url = progress.subtitleUrl
@@ -6202,7 +6386,7 @@ index 0000000..7c6e694
 +            progress.lines = UpcomingLines.NONE
 +            progress.lines = url?.let(UpcomingLines::load) ?: UpcomingLines.NONE
 +        }
-+        val next = progress.lines.after(progress.positionMs).firstOrNull { !voice.isReady(it.text) }
++        val next = progress.lines.after(progress.positionMs, voice.aheadMs).firstOrNull { !voice.isReady(it.text) }
 +        if (next == null || !voice.prepare(next.text, next.speed)) delay(400)
 +    }
 +}
@@ -6326,10 +6510,10 @@ index 0000000..035faef
 +}
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/UpcomingLines.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/UpcomingLines.kt
 new file mode 100644
-index 0000000..f3ff5d8
+index 0000000..ff1cbde
 --- /dev/null
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/UpcomingLines.kt
-@@ -0,0 +1,56 @@
+@@ -0,0 +1,55 @@
 +package com.nuvio.app.features.narration
 +
 +import com.nuvio.app.features.addons.desktopHttpClient
@@ -6351,14 +6535,13 @@ index 0000000..f3ff5d8
 +
 +    fun speed(text: String): Float? = speeds[text]
 +
-+    fun after(positionMs: Long): Sequence<Cue> {
++    fun after(positionMs: Long, aheadMs: Long): Sequence<Cue> {
 +        val found = cues.binarySearchBy(positionMs) { it.startMs }
 +        val from = if (found < 0) -found - 1 else found
-+        return cues.subList(from, cues.size).asSequence().takeWhile { it.startMs < positionMs + AHEAD_MS }
++        return cues.subList(from, cues.size).asSequence().takeWhile { it.startMs < positionMs + aheadMs }
 +    }
 +
 +    companion object {
-+        private const val AHEAD_MS = 5 * 60_000L
 +        val NONE = UpcomingLines(emptyList())
 +        private val client by lazy { desktopHttpClient.newBuilder().callTimeout(60, TimeUnit.SECONDS).build() }
 +
@@ -6708,10 +6891,10 @@ index a171ca7..06d96d4 100644
      override fun setSubtitleDelayMs(delayMs: Int) {
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.desktop.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.desktop.kt
 new file mode 100644
-index 0000000..b784503
+index 0000000..5986d26
 --- /dev/null
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.desktop.kt
-@@ -0,0 +1,278 @@
+@@ -0,0 +1,293 @@
 +package com.nuvio.app.features.settings
 +
 +import androidx.compose.foundation.layout.fillMaxWidth
@@ -6736,6 +6919,7 @@ index 0000000..b784503
 +import com.nuvio.app.features.addons.AddonRepository
 +import com.nuvio.app.features.narration.NarrationSettings
 +import com.nuvio.app.features.narration.NarrationSettings.UnlockResult
++import com.nuvio.app.features.narration.LocalVoice
 +import com.nuvio.app.features.narration.NarrationVoice
 +import com.nuvio.app.features.narration.NeuralVoice
 +import com.nuvio.app.features.narration.WindowsVoice
@@ -6823,7 +7007,7 @@ index 0000000..b784503
 +            SettingsGroupDivider(isTablet = isTablet)
 +            SettingsNavigationRow(
 +                title = "Thêm giọng An vào Windows",
-+                description = "Dùng khi mất mạng hoặc chưa có khóa giọng đọc. Cài đặt Windows → Giọng nói → Thêm giọng nói → Tiếng Việt.",
++                description = "Chỉ cần khi chọn giọng An. Cài đặt Windows → Giọng nói → Thêm giọng nói → Tiếng Việt.",
 +                isTablet = isTablet,
 +                onClick = { runCatching { ProcessBuilder("explorer.exe", "ms-settings:speech").start() } },
 +            )
@@ -6862,6 +7046,7 @@ index 0000000..b784503
 +            NarrationVoice.entries.forEach { voice ->
 +                DialogOption(
 +                    text = voice.label,
++                    description = voice.note,
 +                    selected = voice == state.voice,
 +                    onClick = {
 +                        NarrationSettings.setVoice(voice)
@@ -6905,6 +7090,19 @@ index 0000000..b784503
 +        } else {
 +            "Không gọi được giọng ${choice.label}. "
 +        }
++    }
++    val localName = choice.localName
++    if (localName != null) {
++        LocalVoice(localName).use { voice ->
++            val sound = voice.sound(SAMPLE, 1.1f)
++            if (sound != null) {
++                onStatus(if (reason.isEmpty()) "Đang dùng giọng ${choice.label}" else reason + "Tạm dùng giọng có sẵn trong app.")
++                val job = coroutineContext.job
++                if (!withContext(Dispatchers.IO) { playSpeech(sound) { job.isActive } }) onStatus("Máy không có loa hoặc tai nghe để phát.")
++                return@coroutineScope
++            }
++        }
++        reason += "Giọng có sẵn trong app không mở được. "
 +    }
 +    val windows = WindowsVoice()
 +    try {
@@ -7129,6 +7327,49 @@ index e553ec8..ba0f35d 100644
      );
      return;
    }
+diff --git a/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/narration/LocalVoiceTest.kt b/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/narration/LocalVoiceTest.kt
+new file mode 100644
+index 0000000..4eee9fd
+--- /dev/null
++++ b/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/narration/LocalVoiceTest.kt
+@@ -0,0 +1,37 @@
++package com.nuvio.app.features.narration
++
++import java.io.File
++import kotlin.test.Test
++import kotlin.test.assertEquals
++import kotlin.test.assertNotNull
++import kotlin.test.assertNull
++import kotlin.test.assertTrue
++import kotlinx.coroutines.async
++import kotlinx.coroutines.awaitAll
++import kotlinx.coroutines.runBlocking
++
++class LocalVoiceTest {
++    @Test
++    fun isSilentWhenTheVoicesAreMissing() = runBlocking {
++        LocalVoice("adam", null).use { assertNull(it.sound("Xin chào", 1f)) }
++        LocalVoice("adam", File("khong-co")).use { assertNull(it.sound("Xin chào", 1f)) }
++    }
++
++    @Test
++    fun everyVoiceSpeaks() = runBlocking {
++        val directory = System.getenv("NUVIO_VIVUT_DIR")?.let(::File) ?: return@runBlocking
++        val sounds = NarrationVoice.entries.filter { it.neuralName == null }.mapNotNull { it.localName }.map { name ->
++            LocalVoice(name, directory).use { voice ->
++                val slow = assertNotNull(voice.sound("Xin chào, đây là giọng thuyết minh.", 1f), name)
++                val fast = assertNotNull(voice.sound("Xin chào, đây là giọng thuyết minh", 1.6f), name)
++                println("voice=$name ${slow.size / 48_000f}s ${fast.size / 48_000f}s")
++                assertTrue(slow.size / 48_000f in 1f..6f)
++                assertTrue(fast.size < slow.size * 0.8f)
++                val lines = (1..30).map { async { voice.sound("Câu thứ $it \"trích\" \\ & <b>", 1.2f) } }.awaitAll()
++                assertTrue(lines.all { it != null })
++                slow.contentHashCode()
++            }
++        }
++        assertEquals(8, sounds.toSet().size, "eight different voices")
++    }
++}
 diff --git a/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/narration/NarrationTest.kt b/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/narration/NarrationTest.kt
 new file mode 100644
 index 0000000..51fa6d4
@@ -7203,7 +7444,7 @@ index 0000000..51fa6d4
 +}
 diff --git a/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/narration/NeuralVoiceTest.kt b/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/narration/NeuralVoiceTest.kt
 new file mode 100644
-index 0000000..a3c6eaa
+index 0000000..5ae095b
 --- /dev/null
 +++ b/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/narration/NeuralVoiceTest.kt
 @@ -0,0 +1,134 @@
@@ -7335,10 +7576,10 @@ index 0000000..a3c6eaa
 +                "3\n00:20:00,000 --> 00:20:02,000\nTạm biệt.\n",
 +            "https://x/a.srt",
 +        )
-+        assertContentEquals(listOf("Tôi sẽ không bao giờ quên những gì anh đã làm."), lines.after(5_000).map { it.text }.toList())
++        assertContentEquals(listOf("Tôi sẽ không bao giờ quên những gì anh đã làm."), lines.after(5_000, 300_000).map { it.text }.toList())
 +        assertEquals(1.7f, lines.speed("Tôi sẽ không bao giờ quên những gì anh đã làm."))
 +        assertEquals(1.05f, lines.speed("Đi thôi."))
-+        assertFalse(lines.after(1_500_000).any())
++        assertFalse(lines.after(1_500_000, 300_000).any())
 +    }
 +}
 diff --git a/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/narration/TranslatedSubtitlesTest.kt b/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/narration/TranslatedSubtitlesTest.kt

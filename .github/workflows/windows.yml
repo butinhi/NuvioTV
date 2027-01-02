@@ -49,6 +49,34 @@ jobs:
           distribution: temurin
           java-version: 25
       - uses: gradle/actions/setup-gradle@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22.24.0
+      - name: Add the ViVut voices
+        shell: bash
+        env:
+          # ViVut 1.1.1
+          COMMIT: 1c6cdf189b3c4e6a373920fa4a46d8a2497e915f
+        run: |
+          git init -q "$RUNNER_TEMP/vv" && cd "$RUNNER_TEMP/vv"
+          git remote add origin https://github.com/toantranct/vivut-tts.git
+          git fetch -q --depth 1 origin "$COMMIT" && git checkout -q FETCH_HEAD
+          out="$RUNNER_TEMP/voices/windows-x64/vivut"
+          mkdir -p "$out"
+          node=$(cygpath -u "$(node -p process.execPath)")
+          cp "$node" "$out/node.exe"
+          cp "$(dirname "$node")/LICENSE" "$out/LICENSE-node.txt"
+          cp -r js/src "$out/src"
+          # ViVut Pro keeps its model outside the package. This is the one that belongs to this version.
+          curl -fsSL --retry 4 --retry-all-errors -o "$out/src/pro/model.bin" https://huggingface.co/qtoan23/ViVut-Pro-1.0/resolve/8512cba61bd02ce0b7a694b0297b97b291d1ed36/js/model.bin
+          echo "3f890f93b0da020021c17f5b02b0f699edc4e7123a226428555be24655d0b5f3  $out/src/pro/model.bin" | sha256sum -c
+          cp js/LICENSE "$out/LICENSE-vivut.txt"
+          cp js/NOTICE "$out/NOTICE-vivut.txt"
+          cp "$GITHUB_WORKSPACE/sua/desktop/vivut/doc.mjs" "$out/"
+          echo '{"type":"module"}' > "$out/package.json"
+          du -sh "$out"
+          echo "NUVIO_VOICE_RESOURCES=$(cygpath -w "$RUNNER_TEMP/voices")" >> "$GITHUB_ENV"
+          echo "NUVIO_VIVUT_DIR=$(cygpath -w "$out")" >> "$GITHUB_ENV"
       - name: Install WebView2 SDK
         shell: pwsh
         run: |
@@ -119,6 +147,11 @@ jobs:
           $exe = Get-Item "$env:ProgramFiles\Nuvio\Nuvio.exe" -ErrorAction SilentlyContinue
           if (-not $exe) { throw 'Nuvio.exe is missing after the update' }
           Write-Host "exe version: $($exe.VersionInfo.FileVersion)"
+          $voice = Get-ChildItem "$env:ProgramFiles\Nuvio" -Recurse -Filter doc.mjs | Select-Object -First 1
+          if (-not $voice) { throw 'The built-in voices are missing' }
+          $answer = '{"id":"1","text":"Xin chao","speed":1}' | & "$($voice.DirectoryName)\node.exe" $voice.FullName gia-huy
+          Write-Host "installed voice: $($voice.DirectoryName) answers $($answer[1].Length) letters"
+          if ($answer[1].Length -lt 20000) { throw 'The built-in voices do not speak' }
           $env:SKIKO_RENDER_API = 'SOFTWARE'
           $app = Start-Process $exe.FullName -PassThru
           Start-Sleep 60
