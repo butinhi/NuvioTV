@@ -30,15 +30,21 @@ async function vietnameseLogo(type, film, env) {
 }
 
 /** Trả về { name, logo } cho trang chi tiết. Không bao giờ báo lỗi và không chờ lâu, để phim luôn mở được. */
-export async function vietnameseName(type, id, env) {
+export async function vietnameseName(type, id, env, savedRecord) {
   const look = async () => {
-    const key = 'ten2:' + id;
-    const saved = env.PHU_DE ? await env.PHU_DE.get(key) : null;
-    if (saved !== null) return JSON.parse(saved);
+    // Tên nằm chung bản ghi với phần giới thiệu để mỗi phim chỉ tốn một lượt ghi.
+    const known = (await savedRecord)?.ten;
+    if (known && (known.name || Date.now() < known.until)) return known;
+    // Bản ghi riêng của phiên bản cũ.
+    const old = known || !env.PHU_DE ? null : await env.PHU_DE.get('ten2:' + id);
+    if (old) {
+      const result = JSON.parse(old);
+      // Chưa có tên chính thức thì chuyển sang bản ghi chung để lưu được tên AI dịch.
+      return result.name ? result : { ...result, until: Date.now() + DAY * 7000, fresh: true };
+    }
     const { name, film } = await findFilm(type, id, env);
     const result = { name, logo: name ? await vietnameseLogo(type, film, env) : '' };
-    if (env.PHU_DE) await env.PHU_DE.put(key, JSON.stringify(result), { expirationTtl: DAY * (name ? 180 : 7) });
-    return result;
+    return { ...result, until: Date.now() + DAY * 7000, fresh: true };
   };
   return Promise.race([look().catch(() => ({})), new Promise((resolve) => setTimeout(resolve, NAME_WAIT_MS, {}))]);
 }
@@ -91,9 +97,9 @@ export async function nameWithAi(films, env, ctx) {
 }
 
 /** Trả về { mã phim: tên Việt }, '' nghĩa là tên riêng nên giữ nguyên. Phim dịch lỗi thì không có trong kết quả. */
-export async function aiNames(films, env) {
+export async function aiNames(films, env, { save = true, kept } = {}) {
   const names = {};
-  const saved = await Promise.all(films.map((f) => env.PHU_DE ? env.PHU_DE.get('aiten1:' + f.id) : null));
+  const saved = kept ? [kept] : await Promise.all(films.map((f) => env.PHU_DE ? env.PHU_DE.get('aiten1:' + f.id) : null));
   const waiting = films.filter((f, i) => {
     // '=' là tên riêng giữ nguyên; '' là bản cũ từng bị AI chép lại nguyên văn nên dịch lại.
     if (!saved[i]) return true;
@@ -113,7 +119,7 @@ export async function aiNames(films, env) {
       continue;
     }
     Object.assign(names, r.value);
-    if (env.PHU_DE) await Promise.all(Object.entries(r.value).map(([id, name]) => env.PHU_DE.put('aiten1:' + id, name || '=', { expirationTtl: DAY * (name ? 180 : 3) })));
+    if (save && env.PHU_DE) await Promise.all(Object.entries(r.value).map(([id, name]) => env.PHU_DE.put('aiten1:' + id, name || '=', { expirationTtl: DAY * (name ? 180 : 3) })));
   }
   return names;
 }

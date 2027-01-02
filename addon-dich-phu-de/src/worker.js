@@ -17,10 +17,12 @@ const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers
 
 export default {
   parseSrt, // dùng trong bài kiểm tra
-  async scheduled(event, env, ctx) {
+  async scheduled(event, rawEnv, ctx) {
+    const env = withSafeStore(rawEnv);
     await Promise.allSettled([translatePopular(env, ctx), warmNames(env, ctx)]);
   },
-  async fetch(request, env, ctx) {
+  async fetch(request, rawEnv, ctx) {
+    const env = withSafeStore(rawEnv);
     if (request.method === 'OPTIONS') return new Response(null, { headers: CORS });
     const url = new URL(request.url);
     let path = url.pathname;
@@ -77,6 +79,23 @@ async function warmNames(env, ctx) {
   const lists = platformManifest().catalogs.map((c) => () => platformCatalog(c.type, c.id, 0, env, ctx));
   for (const type of ['movie', 'series']) for (const id of ['top', 'imdbRating']) lists.push(() => vietnameseCatalog(type, id, env, ctx));
   await lists[Math.floor(Date.now() / 600000) % lists.length]();
+}
+
+/** Hết hạn mức lưu trữ trong ngày thì coi như chưa có bản lưu, addon vẫn chạy và dịch lại khi cần. */
+function withSafeStore(env) {
+  const store = env.PHU_DE;
+  if (!store) return env;
+  const safe = (job) => job.catch((error) => {
+    console.warn('Kho lưu: ' + (error.message || error));
+    return null;
+  });
+  return {
+    ...env,
+    PHU_DE: {
+      get: (key) => safe(Promise.resolve().then(() => store.get(key))),
+      put: (key, value, options) => safe(Promise.resolve().then(() => store.put(key, value, options))),
+    },
+  };
 }
 
 function manifest() {

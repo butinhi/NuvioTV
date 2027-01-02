@@ -38,10 +38,11 @@ export function metaManifest() {
 /** Trả về { meta, complete }. Dịch lỗi thì vẫn trả bản gốc để phim luôn mở được. */
 export async function vietnameseMeta(type, id, env, ctx, askGemini, { episodes = true } = {}) {
   const key = 'meta3:' + id;
-  const [response, savedText, vietnamese] = await Promise.all([
+  const savedJob = env.PHU_DE ? env.PHU_DE.get(key) : Promise.resolve(null);
+  const [response, savedText, known] = await Promise.all([
     fetch(`${CINEMETA}/meta/${type}/${encodeURIComponent(id)}.json`),
-    env.PHU_DE ? env.PHU_DE.get(key) : null,
-    vietnameseName(type, id, env),
+    savedJob,
+    vietnameseName(type, id, env, savedJob.then((text) => text && JSON.parse(text))),
   ]);
   if (!response.ok) return null;
   const meta = (await response.json()).meta;
@@ -56,12 +57,15 @@ export async function vietnameseMeta(type, id, env, ctx, askGemini, { episodes =
     // Mùa chính trước, tập đặc biệt (mùa 0) sau cùng.
     .sort((a, b) => (a.season || 999) - (b.season || 999) || (a.episode || 0) - (b.episode || 0));
 
+  const { fresh, ...vietnamese } = known;
+  if (fresh) saved.ten = { ...vietnamese };
   // Phim chưa có tên Việt chính thức thì để AI dịch tên.
   let named = Boolean(vietnamese.name);
-  const nameJob = named ? null : aiNames([{ id, name: meta.name, story }], env).then((names) => {
+  const nameJob = named ? null : aiNames([{ id, name: meta.name, story }], env, { save: false, kept: saved.ten?.ai }).then((names) => {
     if (!(id in names)) return;
     named = true;
     if (names[id]) vietnamese.name = names[id];
+    if (saved.ten) saved.ten.ai = names[id] || '=';
   }).catch((error) => console.warn(id, String(error)));
   if (nameJob) ctx.waitUntil(nameJob);
 
@@ -81,22 +85,16 @@ export async function vietnameseMeta(type, id, env, ctx, askGemini, { episodes =
     // Bản của mô hình chính hay hơn: xong muộn thì vẫn lưu đè cho lần sau.
     polish = storyJob.then(() => best).then(use);
   }
-  const jobs = [storyJob, polish];
+  const jobs = [storyJob, polish, nameJob];
   const batch = episodes ? waiting.slice(0, EPISODES_PER_VIEW) : [];
   for (let i = 0; i < batch.length; i += EPISODES_PER_CALL) jobs.push(episodeJob(meta, batch.slice(i, i + EPISODES_PER_CALL), saved, env, askGemini));
-  if (needsStory || batch.length) {
-    let stored = savedText;
-    const store = async () => {
-      const text = JSON.stringify(saved);
-      if (!env.PHU_DE || text === stored || (!saved.description && !Object.keys(saved.episodes).length)) return;
-      stored = text;
-      await env.PHU_DE.put(key, text, { expirationTtl: DAY * 180 });
-    };
-    // Lưu phần giới thiệu ngay, phòng khi phần dịch nền bị Cloudflare ngắt giữa chừng.
-    ctx.waitUntil(storyJob.then(store, () => {}));
+  if (needsStory || batch.length || fresh) {
     ctx.waitUntil(Promise.allSettled(jobs).then(async (results) => {
       for (const r of results) if (r.status === 'rejected') console.warn(id, String(r.reason));
-      await store();
+      // Ghi một lần khi mọi việc xong: gói miễn phí chỉ có 1.000 lượt ghi mỗi ngày.
+      const text = JSON.stringify(saved);
+      const empty = !saved.description && !saved.ten && !Object.keys(saved.episodes).length;
+      if (env.PHU_DE && text !== savedText && !empty) await env.PHU_DE.put(key, text, { expirationTtl: DAY * 180 });
     }));
   }
   // Chỉ chờ phần giới thiệu; tên tập dịch nền và có ở lần mở sau.

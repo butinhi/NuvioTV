@@ -86,3 +86,35 @@ test('AI giữ nguyên tên riêng thì không đổi; AI lỗi thì giữ tên 
   assert.equal(failed.body.metas[1].name, 'Film 2');
   assert.equal(failed.r.headers.get('cache-control'), 'max-age=60');
 });
+
+test('mỗi phim chỉ tốn một lượt ghi, mở lại không ghi thêm', async () => {
+  let puts = 0; const kv = new Map(); const jobs = [];
+  globalThis.fetch = async (input) => {
+    const url = new URL(input);
+    if (url.pathname.startsWith('/meta/')) return Response.json({ meta: { id: 'tt1', type: 'movie', name: 'Up', description: 'A story.' } });
+    return Response.json({ movie_results: [{ id: 9, title: 'Up', original_title: 'Up', original_language: 'en' }] });
+  };
+  const env = {
+    TMDB_API_KEY: 'k',
+    PHU_DE: { get: async (k) => kv.get(k) ?? null, put: async (k, v) => { puts++; kv.set(k, v); } },
+    AI: { run: async (m, { messages }) => ({ response: messages[0].content.startsWith('Đặt tên') ? '0|Vút Bay' : 'Một câu chuyện được kể.' }) },
+  };
+  for (let i = 0; i < 2; i++) {
+    const r = await worker.fetch(new Request('https://w.dev/phim/meta/movie/tt1.json'), env, { waitUntil: (p) => jobs.push(p) });
+    const { meta } = await r.json();
+    assert.deepEqual([meta.name, meta.description], ['Vút Bay', 'Một câu chuyện được kể.']);
+    await Promise.all(jobs);
+    assert.equal(puts, 1);
+  }
+});
+
+test('kho lưu hết hạn mức thì addon vẫn trả phim', async () => {
+  const { get } = setup({});
+  const broken = async () => { throw new Error('KV 429'); };
+  const ctx = { waitUntil() {} };
+  const env = { TMDB_API_KEY: 'k', PHU_DE: { get: broken, put: broken } };
+  const meta = await (await worker.fetch(new Request('https://w.dev/phim/meta/movie/tt1.json'), env, ctx)).json();
+  assert.equal(meta.meta.name, 'Vút Bay');
+  const list = await (await worker.fetch(new Request('https://w.dev/ten-viet/catalog/movie/top.json'), env, ctx)).json();
+  assert.equal(list.metas[0].name, 'Vút Bay');
+});

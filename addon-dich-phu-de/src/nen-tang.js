@@ -7,7 +7,7 @@ const IMAGE = 'https://image.tmdb.org/t/p';
 // Danh sách ở Mỹ đầy đủ nhất; nhiều nền tảng chưa có dữ liệu cho Việt Nam.
 const REGION = 'US';
 const PAGE_SIZE = 20;
-const KEEP_SECONDS = 6 * 3600;
+const KEEP_SECONDS = 12 * 3600;
 
 // Mã nhà cung cấp trên TMDB; một nền tảng có thể đổi mã khi đổi gói hoặc đổi tên.
 export const PLATFORMS = {
