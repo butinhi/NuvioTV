@@ -546,10 +546,10 @@ index a171ca7..bacf16c 100644
          if (current != 0L) {
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.desktop.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.desktop.kt
 new file mode 100644
-index 0000000..8e1f310
+index 0000000..716f48f
 --- /dev/null
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.desktop.kt
-@@ -0,0 +1,211 @@
+@@ -0,0 +1,213 @@
 +package com.nuvio.app.features.settings
 +
 +import androidx.compose.foundation.layout.fillMaxWidth
@@ -578,6 +578,7 @@ index 0000000..8e1f310
 +import com.nuvio.app.features.player.desktop.DesktopHostOs
 +import kotlinx.coroutines.launch
 +
++private const val CINEMETA = "https://v3-cinemeta.strem.io/manifest.json"
 +private const val SAMPLE = "Xin chào! Đây là giọng đọc thuyết minh của bạn."
 +
 +// This build is made for Vietnamese viewers, so these few lines are not translated.
@@ -701,15 +702,16 @@ index 0000000..8e1f310
 +    AddonRepository.uiState.value.addons.map { it.manifestUrl }
 +        .filter { isOurs(it) && !it.endsWith("?khoa=$pass") }
 +        .forEach(AddonRepository::removeAddon)
-+    for (path in listOf("/phim", "", "/nen-tang")) {
-+        val url = "$server$path/manifest.json?khoa=$pass"
++    // Cinemeta brings search and the general film lists, which this app does not have on its own.
++    val urls = listOf("/phim", "", "/nen-tang").map { "$server$it/manifest.json?khoa=$pass" } + CINEMETA
++    for (url in urls) {
 +        if (AddonRepository.uiState.value.addons.any { it.manifestUrl == url }) continue
 +        val result = AddonRepository.addAddon(url)
 +        if (result is AddAddonResult.Error) return "Chưa cài được: ${result.message}"
 +    }
 +    val index = AddonRepository.uiState.value.addons.indexOfFirst { it.manifestUrl.startsWith("$server/phim/") }
 +    if (index > 0) AddonRepository.moveAddon(index, 0)
-+    return "Đã cài xong 3 addon tiếng Việt."
++    return "Đã cài xong các addon tiếng Việt và Cinemeta."
 +}
 +
 +@Composable
