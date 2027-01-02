@@ -163,6 +163,7 @@ internal fun PlayerRuntimeController.applyAddonSubtitleOverrideByLanguage(
 }
 
 internal fun PlayerRuntimeController.selectSubtitleTrack(trackIndex: Int) {
+    embeddedSubtitleTranslator.stop()
     logSwitchTrace(
         stage = "select-subtitle-track",
         message = "trackIndex=$trackIndex usingMpv=${isUsingMpvEngine()} " +
@@ -258,6 +259,7 @@ internal fun PlayerRuntimeController.rememberInternalSubtitleSelection(trackInde
 }
 
 internal fun PlayerRuntimeController.disableSubtitles() {
+    embeddedSubtitleTranslator.stop()
     resetSubtitleAutoSyncState()
     logSwitchTrace(
         stage = "disable-subtitles",
@@ -472,6 +474,11 @@ internal fun PlayerRuntimeController.toSubtitleConfiguration(subtitle: Subtitle)
 }
 
 internal fun PlayerRuntimeController.selectAddonSubtitle(subtitle: Subtitle, forceReload: Boolean = false) {
+    if (subtitle.isEmbeddedTranslation()) {
+        selectEmbeddedTranslation(subtitle)
+        return
+    }
+    embeddedSubtitleTranslator.stop()
     logSwitchTrace(
         stage = "select-addon-subtitle",
         message = "usingMpv=${isUsingMpvEngine()} addonId=${subtitle.id} addonLang=${subtitle.lang} addonName=${subtitle.addonName}"
@@ -647,6 +654,7 @@ internal fun PlayerRuntimeController.selectAddonSubtitle(subtitle: Subtitle, for
  */
 internal fun PlayerRuntimeController.attachAddonSubtitleViaMediaReload(subtitle: Subtitle) {
     val player = _exoPlayer ?: return
+    val attachable = _uiState.value.addonSubtitles.filterNot { it.isEmbeddedTranslation() }
     stopSidecarAddonSubtitle(clearView = true)
     val normalizedLang = PlayerSubtitleUtils.normalizeLanguageCode(subtitle.lang)
     val addonTrackId = buildAddonSubtitleTrackId(subtitle)
@@ -654,7 +662,7 @@ internal fun PlayerRuntimeController.attachAddonSubtitleViaMediaReload(subtitle:
     pendingAddonSubtitleTrackId = addonTrackId
     pendingAudioSelectionAfterSubtitleRefresh =
         captureCurrentAudioSelectionForSubtitleRefresh(player)
-    val subtitleConfigurations = (_uiState.value.addonSubtitles + subtitle)
+    val subtitleConfigurations = (attachable + subtitle)
         .distinctBy { "${it.id}|${it.url}" }
         .map(::toSubtitleConfiguration)
     Log.d(
@@ -662,7 +670,7 @@ internal fun PlayerRuntimeController.attachAddonSubtitleViaMediaReload(subtitle:
         "Selecting ADDON subtitle with media refresh addon=${subtitle.addonName} id=${subtitle.id} " +
             "attachedConfigs=${subtitleConfigurations.size}"
     )
-    attachedAddonSubtitleKeys = (_uiState.value.addonSubtitles + subtitle)
+    attachedAddonSubtitleKeys = (attachable + subtitle)
         .distinctBy { addonSubtitleKey(it) }
         .map(::addonSubtitleKey)
         .toSet()
@@ -676,7 +684,7 @@ internal fun PlayerRuntimeController.attachAddonSubtitleViaMediaReload(subtitle:
             url = currentStreamUrl,
             headers = currentHeaders,
             subtitleConfigurations = subtitleConfigurations,
-            subtitleRoutes = subtitleRoutes(_uiState.value.addonSubtitles + subtitle),
+            subtitleRoutes = subtitleRoutes(attachable + subtitle),
             filename = currentFilename,
             responseHeaders = currentStreamResponseHeaders,
             mimeTypeOverride = currentStreamMimeType,

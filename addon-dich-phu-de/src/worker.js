@@ -1,7 +1,7 @@
 // Addon phụ đề cho Nuvio / Stremio: lấy phụ đề OpenSubtitles và dịch sang tiếng Việt bằng Gemini.
 // Đường dẫn /phim là addon thứ hai: thông tin phim tiếng Việt. /nen-tang là addon thứ ba: phim mới theo nền tảng.
 
-import { metaManifest, vietnameseMeta, checkMetaAi, translatePopular } from './thong-tin.js';
+import { metaManifest, vietnameseMeta, checkMetaAi, translatePopular, runModel, hasStrayLetters, MODELS as CLOUDFLARE_MODELS } from './thong-tin.js';
 import { vietnameseCatalog } from './ten-phim.js';
 import { platformManifest, platformCatalog, checkPlatforms } from './nen-tang.js';
 
@@ -36,6 +36,7 @@ export default {
     try {
       if (path === '/manifest.json') return json(manifest());
       if (path === '/kiem-tra') return await checkPage(env, ctx);
+      if (path === '/dich-cau' && request.method === 'POST') return await translateLines(request, env);
       if (path === '/dich.srt') return await translated(url, env, ctx);
       if (path === '/phim/manifest.json') return json(metaManifest());
       const film = path.match(/^\/phim\/meta\/(movie|series)\/(tt\d+)\.json$/);
@@ -242,6 +243,38 @@ async function translateChunk(cues, chunk, lines, name, env, started, problem) {
     if (answer === null) return;
     readLines(answer, lines, cues.length, chunk);
   }
+}
+
+// Một lần gọi chỉ nhận ít câu ngắn: đủ cho phụ đề, không đủ để dùng ké làm máy dịch.
+const LINES_PER_REQUEST = 60;
+const LINE_LENGTH = 300;
+
+/** Dịch các câu phụ đề nằm trong file phim, do app gửi lên dần khi xem. Câu không dịch được trả về null. */
+async function translateLines(request, env) {
+  const body = await request.json().catch(() => null);
+  const input = Array.isArray(body?.lines) ? body.lines : [];
+  if (!input.length || input.length > LINES_PER_REQUEST || input.some((l) => typeof l !== 'string')) return json({ error: 'Sai dữ liệu' }, 400);
+  const clean = (text) => String(text).replace(/<[^>]*>|\{[^}]*\}/g, '').replace(/\r/g, '').trim().slice(0, LINE_LENGTH).replaceAll('\n', '⏎');
+  const rows = input.map(clean);
+  const context = (Array.isArray(body.context) ? body.context : []).slice(-6).map((c) => clean(c).replaceAll('⏎', ' ')).join('\n');
+  const text = prompt(clean(body.name || '').slice(0, 80), context, rows.map((row, i) => `${i}|${row}`).join('\n'));
+  const lines = new Map();
+  const problem = { text: '' };
+  const answer = await askGemini(text, env, problem);
+  if (answer) readLines(answer, lines, rows.length);
+  // Gemini hết lượt hoặc bỏ sót nhiều thì nhờ AI có sẵn của Cloudflare.
+  for (const model of env.AI ? CLOUDFLARE_MODELS : []) {
+    if (lines.size >= rows.length * 0.8) break;
+    try {
+      const reply = new Map();
+      readLines(await runModel(env, model, text), reply, rows.length);
+      for (const [i, line] of reply) if (!lines.has(i) && !hasStrayLetters(line, rows[i])) lines.set(i, line);
+    } catch (error) {
+      console.warn(model, String(error.message || error));
+    }
+  }
+  if (!lines.size) return json({ error: problem.text || 'chưa dịch được' }, 503);
+  return json({ lines: rows.map((_, i) => lines.get(i)?.replaceAll('⏎', '\n') ?? null) });
 }
 
 function prompt(name, context, body) {

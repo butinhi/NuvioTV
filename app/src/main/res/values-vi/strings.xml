@@ -978,6 +978,8 @@
     <string name="sub_narration_hide_text">Ẩn phụ đề khi thuyết minh</string>
     <string name="sub_narration_hide_text_desc">Chỉ nghe giọng đọc, không hiện chữ. Phụ đề tiếng khác vẫn hiện bình thường</string>
     <string name="sub_narration_desc">Đọc to phụ đề tiếng Việt, tiếng phim giữ đều ở mức nhỏ hơn</string>
+    <string name="sub_embedded_translation_addon">Nuvio</string>
+    <string name="sub_embedded_translation_label">AI dịch · từ phụ đề có sẵn trong phim (%1$s)</string>
     <string name="sub_narration_no_voice">Chưa có giọng đọc tiếng Việt. Hãy cài giọng trong phần Chuyển văn bản thành giọng nói của TV.</string>
     <string name="sub_strip_sdh">Loại bỏ chú thích phụ đề</string>
     <string name="sub_strip_sdh_desc">Ẩn các mô tả âm thanh và nhãn người nói khỏi văn bản phụ đề.</string>

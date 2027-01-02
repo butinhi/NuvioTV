@@ -111,6 +111,7 @@ internal fun PlayerRuntimeController.maybeRunAutomaticSubtitleSync(
     selectedSubtitle: Subtitle,
     candidateScope: AutoSyncCandidateScope = AutoSyncCandidateScope.STARTUP_SEARCH,
 ) {
+    if (selectedSubtitle.isEmbeddedTranslation()) return
     AutoSyncPreferences.ensureLoaded(context)
     if (!AutoSyncPreferences.isEnabled(context)) return
     if (selectedSubtitle.lang.isBlank()) return

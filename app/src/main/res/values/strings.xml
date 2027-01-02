@@ -978,6 +978,8 @@
     <string name="sub_narration_hide_text">Hide subtitles during narration</string>
     <string name="sub_narration_hide_text_desc">Keep only the voice; subtitles in other languages stay visible</string>
     <string name="sub_narration_desc">Read Vietnamese subtitles aloud with the film sound kept lower</string>
+    <string name="sub_embedded_translation_addon">Nuvio</string>
+    <string name="sub_embedded_translation_label">AI translation · from the film\'s subtitles (%1$s)</string>
     <string name="sub_narration_no_voice">No Vietnamese voice found. Install one in the TV text-to-speech settings.</string>
     <string name="sub_strip_sdh">Strip SDH subtitles</string>
     <string name="sub_strip_sdh_desc">Hide sound descriptions and speaker labels from text subtitles</string>

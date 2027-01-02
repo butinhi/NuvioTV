@@ -244,7 +244,7 @@ async function ask(prompt, models, env, askGemini) {
 }
 
 /** AI thỉnh thoảng chèn chữ Hy Lạp, Nga, Trung, Hàn, Thái vào giữa câu tiếng Việt ("âmδu"). */
-function hasStrayLetters(text, source) {
+export function hasStrayLetters(text, source) {
   const stray = /[\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Arabic}]/u;
   return stray.test(text || '') && !stray.test(source);
 }

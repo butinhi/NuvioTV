@@ -952,7 +952,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                     currentPlayerSettingsForReport.subtitleStyle.stripSdh
                 },
                 isBuiltInSubtitleProvider = {
-                    _uiState.value.selectedAddonSubtitle == null
+                    _uiState.value.selectedAddonSubtitle?.isEmbeddedTranslation() != false
                 },
                 subtitleTrackKeyProvider = {
                     val state = _uiState.value
@@ -1000,6 +1000,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                     updateAudioControlAvailability()
                 },
                 onCuesShown = subtitleCueTracker::update,
+                embeddedTranslator = embeddedSubtitleTranslator,
                 presentCues = { cues -> presentExoCues(cues) }
             ).setExtensionRendererMode(effectiveDecoderPriority)
                 .setEnableDecoderFallback(true)
@@ -2212,6 +2213,7 @@ internal fun PlayerRuntimeController.resetAddonSubtitleStateForNewStream() {
     explicitSubtitleSelectionForEngineSwitch = null
     effectiveSubtitleSelectionForEngineSwitch = null
     attachedAddonSubtitleKeys = emptySet()
+    embeddedSubtitleTranslator.clear()
     stopSidecarAddonSubtitle(clearView = true)
     _uiState.update {
         it.copy(
@@ -2347,6 +2349,7 @@ private class SubtitleOffsetRenderersFactory(
     private val onPlaybackSpeedAwareAudioSinkCreated: (PlaybackSpeedAwareAudioSink) -> Unit,
     private val onFfmpegAudioRendererChanged: (FfmpegAudioRenderer?) -> Unit,
     private val onCuesShown: (List<Cue>) -> Unit = {},
+    private val embeddedTranslator: EmbeddedSubtitleTranslator,
     private val presentCues: (List<Cue>) -> List<Cue> = { it }
 ) : DefaultRenderersFactory(context) {
 
@@ -2490,7 +2493,8 @@ private class SubtitleOffsetRenderersFactory(
             videoBoundsFractionProvider = videoBoundsFractionProvider
         )
         val startIndex = out.size
-        super.buildTextRenderers(context, normalizingOutput, outputLooper, extensionRendererMode, out)
+        val translatingOutput = TranslatingTextOutput(normalizingOutput, embeddedTranslator)
+        super.buildTextRenderers(context, translatingOutput, outputLooper, extensionRendererMode, out)
         for (index in startIndex until out.size) {
             // PGS reaches the renderer raw (PgsPassthroughSubtitleParserFactory), so it decodes
             // only the selected track.

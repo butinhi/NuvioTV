@@ -26,7 +26,8 @@ internal class PgsPassthroughSubtitleParserFactory(
     override fun getCueReplacementBehavior(format: Format): Int =
         delegate.getCueReplacementBehavior(format)
 
-    override fun create(format: Format): SubtitleParser = delegate.create(format)
+    override fun create(format: Format): SubtitleParser =
+        EmbeddedSubtitleTap.wrap(format, delegate.create(format))
 }
 
 internal fun Format.isPgs(): Boolean = sampleMimeType == MimeTypes.APPLICATION_PGS

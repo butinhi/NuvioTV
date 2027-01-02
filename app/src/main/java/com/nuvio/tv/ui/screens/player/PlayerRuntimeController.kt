@@ -691,6 +691,7 @@ class PlayerRuntimeController(
     internal var ffmpegAudioRenderer: FfmpegAudioRenderer? = null
     internal var mpvView: NuvioMpvSurfaceView? = null
     internal val subtitleCueTracker = SubtitleCueTracker()
+    internal val embeddedSubtitleTranslator by lazy { EmbeddedSubtitleTranslator(scope) { title } }
     internal var subtitleNarrator: com.nuvio.tv.ui.screens.player.narration.SubtitleNarrator? = null
     internal var lastNarratedCueVersion: Long = 0L
     internal val narrationReadsSubtitle = MutableStateFlow(false)
@@ -877,6 +878,7 @@ class PlayerRuntimeController(
         // fired before the DB read completed.
         observeSubtitleSettings()
         observeNarration()
+        observeEmbeddedTranslation()
         if (contentType.equals("cloud", ignoreCase = true)) {
             initializeCloudPlaybackSequence()
         } else {
@@ -942,6 +944,7 @@ class PlayerRuntimeController(
 
     fun onCleared() {
         releaseNarrator()
+        embeddedSubtitleTranslator.clear()
         playerSession.close()
         stopServerPlayback()
         cancelStreamFallback()
