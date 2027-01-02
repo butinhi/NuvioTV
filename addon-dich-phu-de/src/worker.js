@@ -4,6 +4,7 @@
 import { metaManifest, vietnameseMeta, checkMetaAi, translatePopular, runModel, hasStrayLetters, MODELS as CLOUDFLARE_MODELS } from './thong-tin.js';
 import { vietnameseCatalog } from './ten-phim.js';
 import { platformManifest, platformCatalog, checkPlatforms } from './nen-tang.js';
+import { speechAccess } from './giong-doc.js';
 import { isAllowed, isLocked, unlock } from './khoa.js';
 
 const CINEMETA = 'https://v3-cinemeta.strem.io';
@@ -46,8 +47,12 @@ export default {
       }
       if (path === '/kiem-tra') return await guardedCheckPage(request, env, ctx, base);
       const allowed = await isAllowed(request, url, env);
-      if (!allowed && (path === '/dich-cau' || path === '/dich.srt')) return json({ error: 'can-ma' }, 401, NO_STORE);
+      if (!allowed && (path === '/dich-cau' || path === '/dich.srt' || path === '/giong-doc')) return json({ error: 'can-ma' }, 401, NO_STORE);
       if (path === '/dich-cau' && request.method === 'POST') return await translateLines(request, env);
+      if (path === '/giong-doc' && request.method === 'POST') {
+        const { status, body } = await speechAccess(env);
+        return json(body, status, NO_STORE);
+      }
       if (path === '/dich.srt') return await translated(url, env, ctx);
       if (path === '/phim/manifest.json') return json(metaManifest());
       const film = path.match(/^\/phim\/meta\/(movie|series)\/(tt\d+)\.json$/);
@@ -414,12 +419,13 @@ async function guardedCheckPage(request, env, ctx, base) {
 
 async function checkPage(env, ctx, lockNote) {
   const problem = { text: '' };
-  const [answer, film, platforms] = await Promise.all([askGemini(prompt('', '', '0|Hello, my friend.'), env, problem), checkMetaAi(env), checkPlatforms(env, ctx)]);
+  const [speech, answer, film, platforms] = await Promise.all([speechAccess(env), askGemini(prompt('', '', '0|Hello, my friend.'), env, problem), checkMetaAi(env), checkPlatforms(env, ctx)]);
   return page(lockNote + (answer
     ? `<h1>✅ Hoạt động tốt</h1><p>Gemini dịch thử: <b>${escapeHtml(answer.replace(/^0\|/, ''))}</b></p>
        <p>Kho lưu bản dịch: ${env.PHU_DE ? 'có' : 'chưa gắn (vẫn dùng được, nhưng mỗi lần xem phải dịch lại)'}</p>`
     : `<h1>❌ Chưa dịch được</h1><p>Lý do: <b>${escapeHtml(problem.text)}</b></p>`)
     + '<h2>Thông tin phim</h2>' + film.map((m) => `<p>${m.ok ? '✅' : '❌'} <small>${escapeHtml(m.model)}, ${m.ms} ms</small><br>${escapeHtml(m.text)}</p>`).join('')
+    + `<h2>${speech.status === 200 ? '✅' : speech.body.error === 'chua-co-khoa' ? '➖' : '❌'} Giọng đọc Hoài My, Nam Minh</h2><p>${escapeHtml(speech.note)}</p>`
     + `<h2>${platforms.ok ? '✅' : '❌'} Phim mới các nền tảng</h2><p>${escapeHtml(platforms.text)}</p>`);
 }
 

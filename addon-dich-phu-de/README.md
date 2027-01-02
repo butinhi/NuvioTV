@@ -24,3 +24,7 @@ This product uses the TMDB API but is not endorsed or certified by TMDB. Dữ li
 ## Mã khóa
 
 Tạo Secret tên `MA_KHOA` trong Cloudflare (Settings → Variables and Secrets) để khóa thuyết minh, dịch phụ đề, thông tin phim tiếng Việt và phim mới các nền tảng. Xem phim không cần mã. Xóa `MA_KHOA` là mở khóa cho mọi người. Đổi `MA_KHOA`, `GEMINI_API_KEY` hoặc `TMDB_API_KEY` thì các TV phải nhập lại mã.
+
+## Giọng đọc Hoài My và Nam Minh
+
+Tạo tài nguyên **Speech** gói miễn phí F0 trên Azure, rồi thêm hai Secret trong Cloudflare: `AZURE_SPEECH_KEY` (Key 1) và `AZURE_SPEECH_REGION` (ví dụ `southeastasia`). Chưa có khóa thì Nuvio Windows đọc bằng giọng An.

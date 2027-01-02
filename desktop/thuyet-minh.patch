@@ -5697,10 +5697,10 @@ index 86cb9ef..b82c51b 100644
              isTablet = isTablet,
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/NarrationSettings.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/NarrationSettings.kt
 new file mode 100644
-index 0000000..441568c
+index 0000000..c8b2f2d
 --- /dev/null
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/NarrationSettings.kt
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,128 @@
 +package com.nuvio.app.features.narration
 +
 +import co.touchlab.kermit.Logger
@@ -5728,6 +5728,7 @@ index 0000000..441568c
 +    val filmVolume: Int,
 +    /** Only listen: the line that is read is not shown. */
 +    val hideSubtitles: Boolean,
++    val voice: NarrationVoice,
 +    /** Given by the owner's server for the right code; the code itself is never kept. */
 +    val pass: String?,
 +) {
@@ -5741,6 +5742,7 @@ index 0000000..441568c
 +    private const val ENABLED = "enabled"
 +    private const val FILM_VOLUME = "film_volume"
 +    private const val HIDE_SUBTITLES = "hide_subtitles"
++    private const val VOICE = "voice"
 +    private const val PASS = "pass"
 +    private val log = Logger.withTag("NarrationSettings")
 +    private val store = DesktopStorage.store("nuvio_narration")
@@ -5751,6 +5753,7 @@ index 0000000..441568c
 +            enabled = store.getBoolean(ENABLED) ?: false,
 +            filmVolume = (store.getFloat(FILM_VOLUME)?.toInt() ?: 60).coerceIn(0, 100),
 +            hideSubtitles = store.getBoolean(HIDE_SUBTITLES) ?: false,
++            voice = NarrationVoice.entries.firstOrNull { it.name == store.getString(VOICE) } ?: NarrationVoice.FEMALE,
 +            pass = store.getString(PASS)?.takeIf { it.isNotBlank() },
 +        ),
 +    )
@@ -5772,6 +5775,11 @@ index 0000000..441568c
 +    fun setHideSubtitles(value: Boolean) {
 +        store.putBoolean(HIDE_SUBTITLES, value)
 +        _state.update { it.copy(hideSubtitles = value) }
++    }
++
++    fun setVoice(value: NarrationVoice) {
++        store.putString(VOICE, value.name)
++        _state.update { it.copy(voice = value) }
 +    }
 +
 +    fun setFilmVolume(value: Int) {
@@ -5823,10 +5831,10 @@ index 0000000..441568c
 +}
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/NarrationText.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/NarrationText.kt
 new file mode 100644
-index 0000000..b3b09c1
+index 0000000..7247400
 --- /dev/null
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/NarrationText.kt
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,67 @@
 +package com.nuvio.app.features.narration
 +
 +import kotlin.math.ln
@@ -5868,6 +5876,14 @@ index 0000000..b3b09c1
 +        return (base + 0.2f * pendingLines.coerceAtLeast(0)).coerceAtMost(1.9f)
 +    }
 +
++    /** Just fast enough for a line to end together with its subtitle. */
++    fun speedFor(textLength: Int, durationMs: Long): Float {
++        if (durationMs <= 0) return speed(textLength, 0)
++        return (textLength / NATURAL_LETTERS_PER_SECOND / (durationMs / 1000f)).coerceIn(1.05f, 1.7f)
++    }
++
++    private const val NATURAL_LETTERS_PER_SECOND = 15f
++
 +    /** Windows voices take -10..10, where 10 is three times the normal speed. */
 +    fun windowsRate(speed: Float): Int = (10 * ln(speed.toDouble()) / ln(3.0)).roundToInt().coerceIn(-10, 10)
 +}
@@ -5886,12 +5902,235 @@ index 0000000..b3b09c1
 +        return true
 +    }
 +}
+diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/Narrator.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/Narrator.kt
+new file mode 100644
+index 0000000..c366e71
+--- /dev/null
++++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/Narrator.kt
+@@ -0,0 +1,75 @@
++package com.nuvio.app.features.narration
++
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.channels.Channel
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.launch
++
++internal enum class NarrationVoice(val label: String, val neuralName: String?) {
++    FEMALE("Nữ · Hoài My", "vi-VN-HoaiMyNeural"),
++    MALE("Nam · Nam Minh", "vi-VN-NamMinhNeural"),
++    WINDOWS("An · giọng có sẵn của Windows", null),
++}
++
++/** Reads lines in order with the chosen natural voice, and with the Windows voice whenever that one is not available. */
++internal class Narrator(
++    scope: CoroutineScope,
++    private val neural: NeuralVoice?,
++    private val windows: WindowsVoice,
++    private val onStarted: () -> Unit,
++    private val play: (ByteArray, () -> Boolean) -> Boolean = ::playSpeech,
++) {
++    private class Line(val text: String, val speed: Float, val round: Int)
++
++    private val lines = Channel<Line>(Channel.UNLIMITED)
++
++    @Volatile
++    private var round = 0
++    private val lock = Any()
++    private var pending = 0
++
++    init {
++        if (neural != null) scope.launch(Dispatchers.IO) { for (line in lines) read(neural, line) }
++    }
++
++    fun speak(text: String, speed: Float) {
++        if (neural == null) {
++            windows.speak(text)
++            return
++        }
++        // Already two lines behind: drop the backlog instead of drifting away from the picture.
++        if (synchronized(lock) { pending } >= MAX_PENDING) stop()
++        synchronized(lock) {
++            pending++
++            lines.trySend(Line(text, speed, round))
++        }
++    }
++
++    private suspend fun read(voice: NeuralVoice, line: Line) {
++        if (line.round != round) return
++        val sound = voice.sound(line.text, line.speed)
++        if (line.round == round) {
++            // Let a line of the other voice finish first.
++            while (windows.isSpeaking && line.round == round) delay(30)
++            val played = sound != null && line.round == round && run {
++                onStarted()
++                play(sound) { line.round == round }
++            }
++            if (!played && line.round == round) windows.speak(line.text)
++        }
++        synchronized(lock) { if (line.round == round) pending-- }
++    }
++
++    fun stop() {
++        synchronized(lock) {
++            round++
++            pending = 0
++        }
++        windows.stop()
++    }
++
++    private companion object {
++        const val MAX_PENDING = 2
++    }
++}
+diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/NeuralVoice.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/NeuralVoice.kt
+new file mode 100644
+index 0000000..cfbe7b3
+--- /dev/null
++++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/NeuralVoice.kt
+@@ -0,0 +1,136 @@
++package com.nuvio.app.features.narration
++
++import co.touchlab.kermit.Logger
++import java.net.HttpURLConnection
++import java.net.URI
++import javax.sound.sampled.AudioFormat
++import javax.sound.sampled.AudioSystem
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Deferred
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.async
++import kotlinx.coroutines.withTimeoutOrNull
++
++/**
++ * Microsoft's natural voices. The free plan takes 20 lines a minute, so upcoming lines are prepared ahead of time
++ * and only an unexpected line is asked for when it appears.
++ */
++internal class NeuralVoice(
++    private val scope: CoroutineScope,
++    private val name: String,
++    private val access: SpeechAccess = SpeechAccess(),
++    private val now: () -> Long = System::currentTimeMillis,
++) {
++    enum class Problem { NO_KEY, UNAVAILABLE }
++
++    private val lock = Any()
++    private val ready = LinkedHashMap<String, Deferred<ByteArray?>>()
++    private val asked = ArrayDeque<Long>()
++    private var pausedUntil = 0L
++
++    @Volatile
++    var problem: Problem? = null
++        private set
++
++    /** Prepares a line that comes later. Returns false when it has to wait for the next free request. */
++    suspend fun prepare(text: String, speed: Float): Boolean {
++        val job = request(text, speed, spare = SPARE_REQUESTS) ?: return false
++        job.await()
++        return true
++    }
++
++    fun isReady(text: String): Boolean = synchronized(lock) { text in ready }
++
++    /** The sound of a line that is shown now, or null when it cannot be had in time. */
++    suspend fun sound(text: String, speed: Float): ByteArray? =
++        request(text, speed, spare = 0)?.let { withTimeoutOrNull(PATIENCE_MS) { it.await() } }
++
++    private fun request(text: String, speed: Float, spare: Int): Deferred<ByteArray?>? = synchronized(lock) {
++        ready[text]?.let { return it }
++        val time = now()
++        if (time < pausedUntil) return null
++        while (asked.isNotEmpty() && time - asked.first() >= WINDOW_MS) asked.removeFirst()
++        if (asked.size >= REQUESTS_PER_WINDOW - spare) return null
++        asked.addLast(time)
++        val job = scope.async(Dispatchers.IO) {
++            val sound = try {
++                synthesize(text, speed).also { problem = null }
++            } catch (error: CancellationException) {
++                throw error
++            } catch (error: Exception) {
++                log.w { "No natural voice: ${error.message}" }
++                problem = if (error is SpeechAccess.NoKeyException) Problem.NO_KEY else Problem.UNAVAILABLE
++                // Use the Windows voice at once for a while instead of waiting on every line.
++                synchronized(lock) { pausedUntil = now() + if (problem == Problem.NO_KEY) NO_KEY_PAUSE_MS else PAUSE_MS }
++                null
++            }
++            if (sound == null) synchronized(lock) { ready.remove(text) }
++            sound
++        }
++        ready[text] = job
++        while (ready.size > KEPT_LINES) ready.remove(ready.keys.first())
++        job
++    }
++
++    private suspend fun synthesize(text: String, speed: Float): ByteArray {
++        val ticket = access.ticket()
++        val connection = URI(ticket.url).toURL().openConnection() as HttpURLConnection
++        try {
++            connection.requestMethod = "POST"
++            connection.connectTimeout = 5_000
++            connection.readTimeout = 10_000
++            connection.doOutput = true
++            connection.setRequestProperty("authorization", "Bearer ${ticket.token}")
++            connection.setRequestProperty("content-type", "application/ssml+xml")
++            connection.setRequestProperty("x-microsoft-outputformat", "raw-24khz-16bit-mono-pcm")
++            connection.setRequestProperty("user-agent", "NuvioDesktop")
++            connection.outputStream.use { it.write(ssml(name, text, speed).toByteArray()) }
++            val status = connection.responseCode
++            if (status == 401) access.forget()
++            check(status == 200) { "speech service answered $status" }
++            return connection.inputStream.use { it.readBytes() }.also { check(it.size > 1_000) { "empty speech" } }
++        } finally {
++            connection.disconnect()
++        }
++    }
++
++    companion object {
++        const val SAMPLE_RATE = 24_000f
++        private const val WINDOW_MS = 61_000L
++        private const val REQUESTS_PER_WINDOW = 20
++        private const val SPARE_REQUESTS = 5
++        private const val PATIENCE_MS = 1_500L
++        private const val PAUSE_MS = 20_000L
++        private const val NO_KEY_PAUSE_MS = 5 * 60_000L
++        private const val KEPT_LINES = 120
++        private val log = Logger.withTag("NeuralVoice")
++
++        internal fun ssml(name: String, text: String, speed: Float): String {
++            val safe = text.filter { it == '\t' || it >= ' ' }.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
++            val rate = ((speed - 1f) * 100).toInt().coerceIn(-20, 100)
++            return "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='vi-VN'><voice name='$name'>" +
++                "<prosody rate='${if (rate >= 0) "+" else ""}$rate%'>$safe</prosody></voice></speak>"
++        }
++    }
++}
++
++/** Plays 24 kHz mono speech until it ends or [keepGoing] turns false. Returns false when there is no sound device. */
++internal fun playSpeech(sound: ByteArray, keepGoing: () -> Boolean): Boolean = try {
++    val format = AudioFormat(NeuralVoice.SAMPLE_RATE, 16, 1, true, false)
++    AudioSystem.getSourceDataLine(format).use { line ->
++        line.open(format, 9_600)
++        line.start()
++        var at = 0
++        while (at < sound.size - 1 && keepGoing()) {
++            val size = minOf(2_400, (sound.size - at) and 1.inv())
++            line.write(sound, at, size)
++            at += size
++        }
++        if (keepGoing()) line.drain() else line.flush()
++        line.stop()
++    }
++    true
++} catch (_: Exception) {
++    false
++}
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/PlayerNarration.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/PlayerNarration.kt
 new file mode 100644
-index 0000000..839d4bc
+index 0000000..7c6e694
 --- /dev/null
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/PlayerNarration.kt
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,128 @@
 +package com.nuvio.app.features.narration
 +
 +import com.nuvio.app.features.player.desktop.NativePlayerController
@@ -5905,6 +6144,7 @@ index 0000000..839d4bc
 +import kotlinx.coroutines.flow.combine
 +import kotlinx.coroutines.flow.distinctUntilChanged
 +import kotlinx.coroutines.flow.map
++import kotlinx.coroutines.isActive
 +import kotlinx.coroutines.launch
 +import kotlinx.coroutines.withContext
 +
@@ -5915,20 +6155,55 @@ index 0000000..839d4bc
 +
 +/** Reads each Vietnamese subtitle line aloud while the film plays. Runs until the player closes. */
 +internal suspend fun narrateSubtitles(controller: NativePlayerController) = withContext(Dispatchers.IO) {
-+    NarrationSettings.state.map { it.active }.distinctUntilChanged().collectLatest { active ->
++    NarrationSettings.state.map { it.active to it.voice }.distinctUntilChanged().collectLatest { (active, choice) ->
 +        if (!active) return@collectLatest
 +        val started = MutableStateFlow(false)
-+        val voice = WindowsVoice(onSpeakingChanged = { speaking -> if (speaking) started.value = true })
++        val windows = WindowsVoice(onSpeakingChanged = { speaking -> if (speaking) started.value = true })
 +        try {
 +            coroutineScope {
++                val neural = choice.neuralName?.let { NeuralVoice(this, it) }
++                val narrator = Narrator(this, neural, windows, onStarted = { started.value = true })
++                val progress = Progress()
 +                launch { keepFilmVolume(controller, started) }
-+                follow(controller, voice)
++                if (neural != null) launch { prepareLines(neural, progress) }
++                try {
++                    follow(controller, narrator, windows, neural != null, progress)
++                } finally {
++                    narrator.stop()
++                }
 +            }
 +        } finally {
-+            voice.close()
++            windows.close()
 +            controller.setNarrationVolume(1f)
 +            controller.setSubtitleHiddenByNarration(false)
 +        }
++    }
++}
++
++private class Progress {
++    @Volatile
++    var positionMs = 0L
++
++    /** Set once the first line is on screen, so a file that is still being translated is not asked for twice. */
++    @Volatile
++    var subtitleUrl: String? = null
++
++    @Volatile
++    var lines = UpcomingLines.NONE
++}
++
++/** Makes the sound of the coming lines, nearest first, as fast as the free plan allows. */
++private suspend fun prepareLines(voice: NeuralVoice, progress: Progress) = coroutineScope {
++    var loaded: String? = null
++    while (isActive) {
++        val url = progress.subtitleUrl
++        if (url != loaded) {
++            loaded = url
++            progress.lines = UpcomingLines.NONE
++            progress.lines = url?.let(UpcomingLines::load) ?: UpcomingLines.NONE
++        }
++        val next = progress.lines.after(progress.positionMs).firstOrNull { !voice.isReady(it.text) }
++        if (next == null || !voice.prepare(next.text, next.speed)) delay(400)
 +    }
 +}
 +
@@ -5950,7 +6225,13 @@ index 0000000..839d4bc
 +    }
 +}
 +
-+private suspend fun follow(controller: NativePlayerController, voice: WindowsVoice) {
++private suspend fun follow(
++    controller: NativePlayerController,
++    narrator: Narrator,
++    windows: WindowsVoice,
++    natural: Boolean,
++    progress: Progress,
++) {
 +    val detector = VietnameseDetector()
 +    var lastText = ""
 +    var lastPosition = 0L
@@ -5958,11 +6239,13 @@ index 0000000..839d4bc
 +    var readsSubtitle = false
 +    while (true) {
 +        delay(POLL_MS)
-+        if (voice.state != WindowsVoice.State.READY) continue
++        if (!natural && windows.state != WindowsVoice.State.READY) continue
 +        val frame = controller.narrationFrame()
 +        val jumped = abs(frame.positionMs - lastPosition) > SEEK_MS
 +        lastPosition = frame.positionMs
-+        if ((playing && !frame.playing) || (jumped && lastText.isNotEmpty())) voice.stop()
++        progress.positionMs = frame.positionMs
++        if (frame.text.isNotBlank() || frame.subtitleUrl == null) progress.subtitleUrl = frame.subtitleUrl
++        if ((playing && !frame.playing) || (jumped && lastText.isNotEmpty())) narrator.stop()
 +        if (jumped) lastText = ""
 +        playing = frame.playing
 +        controller.setSubtitleHiddenByNarration(readsSubtitle && NarrationSettings.state.value.hideSubtitles)
@@ -5973,15 +6256,142 @@ index 0000000..839d4bc
 +        // A subtitle in another language is not read, so it has to stay visible.
 +        readsSubtitle = detector.accepts(line)
 +        controller.setSubtitleHiddenByNarration(readsSubtitle && NarrationSettings.state.value.hideSubtitles)
-+        if (readsSubtitle) voice.speak(line)
++        if (readsSubtitle) narrator.speak(line, progress.lines.speed(line) ?: NarrationText.speed(line.length, 0))
++    }
++}
+diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/SpeechAccess.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/SpeechAccess.kt
+new file mode 100644
+index 0000000..035faef
+--- /dev/null
++++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/SpeechAccess.kt
+@@ -0,0 +1,59 @@
++package com.nuvio.app.features.narration
++
++import java.net.HttpURLConnection
++import java.net.URI
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.sync.Mutex
++import kotlinx.coroutines.sync.withLock
++import kotlinx.coroutines.withContext
++import kotlinx.serialization.json.Json
++import kotlinx.serialization.json.jsonObject
++import kotlinx.serialization.json.jsonPrimitive
++
++/** Ten-minute passes for Microsoft's speech service. The key itself stays on the owner's server. */
++internal class SpeechAccess(
++    private val server: String = NarrationSettings.SERVER,
++    private val pass: () -> String? = { NarrationSettings.state.value.pass },
++    private val speechUrl: (region: String) -> String = { "https://$it.tts.speech.microsoft.com/cognitiveservices/v1" },
++) {
++    class Ticket(val token: String, val url: String, val until: Long)
++    class NoKeyException : Exception("No speech key on the server")
++
++    private val mutex = Mutex()
++    private var ticket: Ticket? = null
++
++    /** Throws when there is no connection, or [NoKeyException] when the owner has not added a key. */
++    suspend fun ticket(): Ticket = mutex.withLock {
++        ticket?.takeIf { System.currentTimeMillis() < it.until } ?: withContext(Dispatchers.IO) { request() }.also { ticket = it }
++    }
++
++    suspend fun forget() = mutex.withLock { ticket = null }
++
++    private fun request(): Ticket {
++        val connection = URI("$server/giong-doc").toURL().openConnection() as HttpURLConnection
++        try {
++            connection.requestMethod = "POST"
++            connection.connectTimeout = TIMEOUT_MS
++            connection.readTimeout = TIMEOUT_MS
++            connection.doOutput = true
++            connection.setRequestProperty("user-agent", "NuvioDesktop")
++            pass()?.let { connection.setRequestProperty("x-khoa", it) }
++            connection.outputStream.close()
++            if (connection.responseCode == 503) throw NoKeyException()
++            check(connection.responseCode == 200) { "Speech pass refused: ${connection.responseCode}" }
++            val answer = Json.parseToJsonElement(connection.inputStream.bufferedReader().use { it.readText() }).jsonObject
++            return Ticket(
++                token = answer.getValue("token").jsonPrimitive.content,
++                url = speechUrl(answer.getValue("region").jsonPrimitive.content),
++                until = System.currentTimeMillis() + KEEP_MS,
++            )
++        } finally {
++            connection.disconnect()
++        }
++    }
++
++    private companion object {
++        const val TIMEOUT_MS = 8_000
++        const val KEEP_MS = 8 * 60_000L
++    }
++}
+diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/UpcomingLines.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/UpcomingLines.kt
+new file mode 100644
+index 0000000..f3ff5d8
+--- /dev/null
++++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/UpcomingLines.kt
+@@ -0,0 +1,56 @@
++package com.nuvio.app.features.narration
++
++import com.nuvio.app.features.addons.desktopHttpClient
++import com.nuvio.app.features.player.PlayerSubtitleCueParser
++import java.net.URI
++import java.nio.file.Files
++import java.nio.file.Path
++import java.util.concurrent.TimeUnit
++import okhttp3.Request
++
++/** The Vietnamese lines of a subtitle file with their times, so their sound can be made before they appear. */
++internal class UpcomingLines(cues: List<Cue>) {
++    class Cue(val startMs: Long, val endMs: Long, val text: String) {
++        val speed: Float = NarrationText.speedFor(text.length, endMs - startMs)
++    }
++
++    private val cues = cues.sortedBy { it.startMs }
++    private val speeds = cues.associate { it.text to it.speed }
++
++    fun speed(text: String): Float? = speeds[text]
++
++    fun after(positionMs: Long): Sequence<Cue> {
++        val found = cues.binarySearchBy(positionMs) { it.startMs }
++        val from = if (found < 0) -found - 1 else found
++        return cues.subList(from, cues.size).asSequence().takeWhile { it.startMs < positionMs + AHEAD_MS }
++    }
++
++    companion object {
++        private const val AHEAD_MS = 5 * 60_000L
++        val NONE = UpcomingLines(emptyList())
++        private val client by lazy { desktopHttpClient.newBuilder().callTimeout(60, TimeUnit.SECONDS).build() }
++
++        fun parse(content: String, url: String): UpcomingLines {
++            val detector = VietnameseDetector()
++            return UpcomingLines(
++                PlayerSubtitleCueParser.parse(content, url).mapNotNull { cue ->
++                    val text = NarrationText.clean(cue.text)
++                    if (text.isEmpty() || !detector.accepts(text)) null else Cue(cue.startTimeMs, cue.endTimeMs, text)
++                },
++            )
++        }
++
++        fun load(url: String): UpcomingLines = runCatching {
++            val content = when {
++                url.startsWith("http://", true) || url.startsWith("https://", true) ->
++                    client.newCall(Request.Builder().url(url).build()).execute().use { response ->
++                        check(response.isSuccessful)
++                        checkNotNull(response.body).string()
++                    }
++                url.startsWith("file:", true) -> Files.readString(Path.of(URI(url)))
++                else -> Files.readString(Path.of(url))
++            }
++            parse(content, url)
++        }.getOrDefault(NONE)
 +    }
 +}
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/WindowsVoice.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/WindowsVoice.kt
 new file mode 100644
-index 0000000..df11a3b
+index 0000000..1f0bcef
 --- /dev/null
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/WindowsVoice.kt
-@@ -0,0 +1,176 @@
+@@ -0,0 +1,177 @@
 +package com.nuvio.app.features.narration
 +
 +import co.touchlab.kermit.Logger
@@ -6012,6 +6422,7 @@ index 0000000..df11a3b
 +    private val timer = Timer("nuvio-narration-volume", true)
 +    private var restoreVolume: TimerTask? = null
 +    private var speaking = false
++    val isSpeaking: Boolean get() = synchronized(lock) { pending.isNotEmpty() }
 +    @Volatile
 +    private var closed = false
 +    private var nextId = 0L
@@ -6182,21 +6593,23 @@ index 0e5e5d0..5dd3b9d 100644
          controller.setResizeMode(resizeMode)
      }
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerController.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerController.kt
-index a171ca7..93ac428 100644
+index a171ca7..06d96d4 100644
 --- a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerController.kt
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerController.kt
-@@ -124,6 +124,10 @@ internal class NativePlayerController(
+@@ -124,6 +124,12 @@ internal class NativePlayerController(
      private var terminalReleaseFailure: String? = null
      private var controlsState = PlayerControlsState()
      private var pictureInPictureActive = false
 +    private var narrationVolume = 1f
++    @Volatile
++    private var externalSubtitleUrl: String? = null
 +    private var subtitleVisible = true
 +    private var subtitleHiddenByNarration = false
 +    private var narrationVisibilityHandle = 0L
      @Volatile
      private var currentVolumeLevel = rememberedVolumeLevel.coerceDesktopPlayerVolumeLevel()
      private var pendingSubtitleDelayMs: Int? = null
-@@ -776,7 +780,7 @@ internal class NativePlayerController(
+@@ -776,7 +782,7 @@ internal class NativePlayerController(
              rememberedVolumeLevel = nextLevel
              currentVolumeLevel = nextLevel
              DesktopPlayerVolumeStorage.saveVolumeLevel(nextLevel)
@@ -6205,7 +6618,7 @@ index a171ca7..93ac428 100644
              controlsState = controlsState.copy(volumeLevel = nextLevel)
              updateControls(controlsState)
          }
-@@ -788,7 +792,7 @@ internal class NativePlayerController(
+@@ -788,7 +794,7 @@ internal class NativePlayerController(
          if (current != 0L) {
              val nextLevel = level.coerceDesktopPlayerVolumeLevel()
              currentVolumeLevel = nextLevel
@@ -6214,7 +6627,7 @@ index a171ca7..93ac428 100644
              controlsState = controlsState.copy(volumeLevel = nextLevel)
              updateControls(controlsState)
          }
-@@ -800,11 +804,32 @@ internal class NativePlayerController(
+@@ -800,11 +806,33 @@ internal class NativePlayerController(
          if (current == 0L) return
          val level = rememberedVolumeLevel.coerceDesktopPlayerVolumeLevel()
          currentVolumeLevel = level
@@ -6234,7 +6647,7 @@ index a171ca7..93ac428 100644
 +        }
 +    }
 +
-+    data class NarrationFrame(val text: String, val positionMs: Long, val playing: Boolean)
++    data class NarrationFrame(val text: String, val positionMs: Long, val playing: Boolean, val subtitleUrl: String? = null)
 +
 +    fun narrationFrame(): NarrationFrame = readState(NarrationFrame("", 0L, false)) { current ->
 +        NarrationFrame(
@@ -6242,13 +6655,36 @@ index a171ca7..93ac428 100644
 +            positionMs = NativePlayerBridge.positionMs(current),
 +            playing = !NativePlayerBridge.isPaused(current) && !NativePlayerBridge.isLoading(current) &&
 +                !NativePlayerBridge.isEnded(current),
++            subtitleUrl = externalSubtitleUrl,
 +        )
 +    }
 +
      private fun fallbackSeekBy(offsetMs: Long) {
          val current = handle
          if (current != 0L) {
-@@ -1282,8 +1307,20 @@ internal class NativePlayerController(
+@@ -1254,6 +1282,7 @@ internal class NativePlayerController(
+     }
+ 
+     override fun setSubtitleUri(url: String) {
++        externalSubtitleUrl = url
+         log.d { "setSubtitleUri ${url.toPlaybackLogKey()} handle=$handle" }
+         handle.takeIf { it != 0L }?.let { current ->
+             NativePlayerBridge.clearExternalSubtitles(current)
+@@ -1262,11 +1291,13 @@ internal class NativePlayerController(
+     }
+ 
+     override fun clearExternalSubtitle() {
++        externalSubtitleUrl = null
+         log.d { "clearExternalSubtitle handle=$handle" }
+         handle.takeIf { it != 0L }?.let(NativePlayerBridge::clearExternalSubtitles)
+     }
+ 
+     override fun clearExternalSubtitleAndSelect(trackIndex: Int) {
++        externalSubtitleUrl = null
+         val current = handle.takeIf { it != 0L } ?: return
+         val trackId = if (trackIndex < 0) {
+             -1
+@@ -1282,8 +1313,20 @@ internal class NativePlayerController(
          applyPendingSubtitleSettings()
      }
  
@@ -6272,10 +6708,10 @@ index a171ca7..93ac428 100644
      override fun setSubtitleDelayMs(delayMs: Int) {
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.desktop.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.desktop.kt
 new file mode 100644
-index 0000000..2487348
+index 0000000..b784503
 --- /dev/null
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.desktop.kt
-@@ -0,0 +1,223 @@
+@@ -0,0 +1,278 @@
 +package com.nuvio.app.features.settings
 +
 +import androidx.compose.foundation.layout.fillMaxWidth
@@ -6283,7 +6719,6 @@ index 0000000..2487348
 +import androidx.compose.material3.MaterialTheme
 +import androidx.compose.material3.Text
 +import androidx.compose.runtime.Composable
-+import androidx.compose.runtime.DisposableEffect
 +import androidx.compose.runtime.collectAsState
 +import androidx.compose.runtime.getValue
 +import androidx.compose.runtime.mutableStateOf
@@ -6295,14 +6730,25 @@ index 0000000..2487348
 +import com.nuvio.app.core.ui.DialogButton
 +import com.nuvio.app.core.ui.DialogButtonStyle
 +import com.nuvio.app.core.ui.DialogButtons
++import com.nuvio.app.core.ui.DialogOption
 +import com.nuvio.app.core.ui.DialogSurface
 +import com.nuvio.app.features.addons.AddAddonResult
 +import com.nuvio.app.features.addons.AddonRepository
 +import com.nuvio.app.features.narration.NarrationSettings
 +import com.nuvio.app.features.narration.NarrationSettings.UnlockResult
++import com.nuvio.app.features.narration.NarrationVoice
++import com.nuvio.app.features.narration.NeuralVoice
 +import com.nuvio.app.features.narration.WindowsVoice
++import com.nuvio.app.features.narration.playSpeech
 +import com.nuvio.app.features.player.desktop.DesktopHostOs
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.coroutineScope
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.isActive
++import kotlinx.coroutines.job
 +import kotlinx.coroutines.launch
++import kotlinx.coroutines.withContext
 +
 +private const val CINEMETA = "https://v3-cinemeta.strem.io/manifest.json"
 +private const val OPEN_SUBTITLES = "https://opensubtitles-v3.strem.io/manifest.json"
@@ -6316,11 +6762,11 @@ index 0000000..2487348
 +    val scope = rememberCoroutineScope()
 +    var askingCode by remember { mutableStateOf(false) }
 +    var turnOnAfterCode by remember { mutableStateOf(false) }
-+    var voiceStatus by remember { mutableStateOf("Bấm để nghe thử và kiểm tra máy đã có giọng tiếng Việt chưa.") }
++    var voiceStatus by remember { mutableStateOf("Bấm để nghe thử giọng đang chọn.") }
 +    var addonStatus by remember { mutableStateOf("Thông tin phim, dịch phụ đề và phim mới bằng tiếng Việt.") }
 +    var addingAddons by remember { mutableStateOf(false) }
-+    var sample by remember { mutableStateOf<WindowsVoice?>(null) }
-+    DisposableEffect(Unit) { onDispose { sample?.close() } }
++    var sample by remember { mutableStateOf<Job?>(null) }
++    var choosingVoice by remember { mutableStateOf(false) }
 +
 +    fun askForCode(turnOn: Boolean) {
 +        turnOnAfterCode = turnOn
@@ -6358,34 +6804,26 @@ index 0000000..2487348
 +            )
 +            SettingsGroupDivider(isTablet = isTablet)
 +            SettingsNavigationRow(
++                title = "Giọng đọc",
++                description = state.voice.label,
++                isTablet = isTablet,
++                onClick = { choosingVoice = true },
++            )
++            SettingsGroupDivider(isTablet = isTablet)
++            SettingsNavigationRow(
 +                title = "Nghe thử giọng đọc",
 +                description = voiceStatus,
 +                isTablet = isTablet,
 +                onClick = {
-+                    sample?.close()
++                    sample?.cancel()
 +                    voiceStatus = "Đang mở giọng đọc…"
-+                    var created: WindowsVoice? = null
-+                    val voice = WindowsVoice(onState = { next, name ->
-+                        scope.launch {
-+                            voiceStatus = when (next) {
-+                                WindowsVoice.State.READY -> {
-+                                    created?.speak(SAMPLE)
-+                                    "Đang dùng giọng: $name"
-+                                }
-+                                WindowsVoice.State.NO_VOICE -> "Máy chưa có giọng tiếng Việt. Bấm mục bên dưới để thêm."
-+                                WindowsVoice.State.FAILED -> "Không mở được giọng đọc của Windows."
-+                                WindowsVoice.State.STARTING -> voiceStatus
-+                            }
-+                        }
-+                    })
-+                    created = voice
-+                    sample = voice
++                    sample = scope.launch { playSample(state.voice) { voiceStatus = it } }
 +                },
 +            )
 +            SettingsGroupDivider(isTablet = isTablet)
 +            SettingsNavigationRow(
-+                title = "Thêm giọng tiếng Việt vào Windows",
-+                description = "Mở Cài đặt Windows → Giọng nói → Thêm giọng nói → chọn Tiếng Việt. Sau đó mở lại Nuvio.",
++                title = "Thêm giọng An vào Windows",
++                description = "Dùng khi mất mạng hoặc chưa có khóa giọng đọc. Cài đặt Windows → Giọng nói → Thêm giọng nói → Tiếng Việt.",
 +                isTablet = isTablet,
 +                onClick = { runCatching { ProcessBuilder("explorer.exe", "ms-settings:speech").start() } },
 +            )
@@ -6419,6 +6857,21 @@ index 0000000..2487348
 +        }
 +    }
 +
++    if (choosingVoice) {
++        DialogSurface(onDismissRequest = { choosingVoice = false }, title = "Giọng đọc") {
++            NarrationVoice.entries.forEach { voice ->
++                DialogOption(
++                    text = voice.label,
++                    selected = voice == state.voice,
++                    onClick = {
++                        NarrationSettings.setVoice(voice)
++                        choosingVoice = false
++                    },
++                )
++            }
++        }
++    }
++
 +    if (askingCode) {
 +        NarrationCodeDialog(
 +            onUnlocked = {
@@ -6427,6 +6880,44 @@ index 0000000..2487348
 +            },
 +            onDismiss = { askingCode = false },
 +        )
++    }
++}
++
++/** Says what really happened, because the natural voices quietly give way to the Windows voice during a film. */
++private suspend fun playSample(choice: NarrationVoice, onStatus: (String) -> Unit) = coroutineScope {
++    var reason = ""
++    val name = choice.neuralName
++    if (name != null) {
++        val voice = NeuralVoice(this, name)
++        val sound = voice.sound(SAMPLE, 1.1f) ?: run {
++            // The first request also fetches a pass, which can take longer than a film line may wait.
++            delay(3_000)
++            voice.sound(SAMPLE, 1.1f)
++        }
++        if (sound != null) {
++            onStatus("Đang dùng giọng ${choice.label}")
++            val job = coroutineContext.job
++            if (!withContext(Dispatchers.IO) { playSpeech(sound) { job.isActive } }) onStatus("Máy không có loa hoặc tai nghe để phát.")
++            return@coroutineScope
++        }
++        reason = if (voice.problem == NeuralVoice.Problem.NO_KEY) {
++            "Chưa có khóa giọng đọc trên Cloudflare. "
++        } else {
++            "Không gọi được giọng ${choice.label}. "
++        }
++    }
++    val windows = WindowsVoice()
++    try {
++        while (windows.state == WindowsVoice.State.STARTING) delay(50)
++        if (windows.state == WindowsVoice.State.READY) {
++            onStatus(reason + "Đang dùng giọng An của Windows.")
++            windows.speak(SAMPLE)
++            while (windows.isSpeaking) delay(100)
++        } else {
++            onStatus(reason + "Máy chưa có giọng An. Bấm mục bên dưới để thêm.")
++        }
++    } finally {
++        windows.close()
 +    }
 +}
 +
@@ -6708,6 +7199,146 @@ index 0000000..51fa6d4
 +        } finally {
 +            voice.close()
 +        }
++    }
++}
+diff --git a/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/narration/NeuralVoiceTest.kt b/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/narration/NeuralVoiceTest.kt
+new file mode 100644
+index 0000000..a3c6eaa
+--- /dev/null
++++ b/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/narration/NeuralVoiceTest.kt
+@@ -0,0 +1,134 @@
++package com.nuvio.app.features.narration
++
++import com.sun.net.httpserver.HttpServer
++import java.net.InetSocketAddress
++import java.util.concurrent.CopyOnWriteArrayList
++import java.util.concurrent.Executors
++import kotlin.test.AfterTest
++import kotlin.test.Test
++import kotlin.test.assertContentEquals
++import kotlin.test.assertEquals
++import kotlin.test.assertFalse
++import kotlin.test.assertNotNull
++import kotlin.test.assertNull
++import kotlin.test.assertTrue
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.cancel
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.runBlocking
++
++class NeuralVoiceTest {
++    private val scope = CoroutineScope(Job() + Dispatchers.IO)
++    private val spoken = CopyOnWriteArrayList<String>()
++    private val headers = CopyOnWriteArrayList<String>()
++    private var tickets = 0
++    private var ticketStatus = 200
++    private var speechStatus = 200
++    private var clock = 0L
++    private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
++        executor = Executors.newCachedThreadPool { Thread(it).apply { isDaemon = true } }
++        createContext("/giong-doc") { call ->
++            tickets++
++            headers += call.requestHeaders.getFirst("x-khoa").orEmpty()
++            val body = """{"token":"the","region":"southeastasia"}""".toByteArray()
++            call.sendResponseHeaders(ticketStatus, body.size.toLong())
++            call.responseBody.use { it.write(body) }
++        }
++        createContext("/speech/southeastasia") { call ->
++            headers += call.requestHeaders.getFirst("authorization")
++            spoken += call.requestBody.readBytes().decodeToString()
++            val body = ByteArray(4_800) { 1 }
++            call.sendResponseHeaders(speechStatus, body.size.toLong())
++            call.responseBody.use { it.write(body) }
++        }
++        start()
++    }
++    private val base = "http://127.0.0.1:${server.address.port}"
++    private fun voice() = NeuralVoice(scope, "vi-VN-NamMinhNeural", SpeechAccess(base, { "pass" }, { "$base/speech/$it" })) { clock }
++
++    @AfterTest
++    fun close() {
++        scope.cancel()
++        server.stop(0)
++    }
++
++    @Test
++    fun makesEachLineOnceWithTheChosenVoice() = runBlocking {
++        val voice = voice()
++        assertTrue(voice.prepare("Anh & em <3", 1.25f))
++        assertNotNull(voice.sound("Anh & em <3", 1.25f))
++        assertEquals(1, spoken.size)
++        assertEquals(1, tickets)
++        assertEquals(listOf("pass", "Bearer the"), headers.toList())
++        assertTrue("name='vi-VN-NamMinhNeural'" in spoken[0] && "rate='+25%'" in spoken[0] && "Anh &amp; em &lt;3" in spoken[0])
++    }
++
++    @Test
++    fun staysWithinTheFreePlan() = runBlocking {
++        val voice = voice()
++        assertEquals(15, (1..40).count { voice.prepare("Câu $it", 1f) })
++        assertEquals(5, (100..120).count { voice.sound("Câu $it", 1f) != null })
++        clock += 61_000
++        assertTrue(voice.prepare("Câu 99", 1f))
++    }
++
++    @Test
++    fun givesWayToTheWindowsVoiceWithoutAKeyOrAConnection() = runBlocking {
++        ticketStatus = 503
++        val voice = voice()
++        assertNull(voice.sound("Xin chào", 1f))
++        assertEquals(NeuralVoice.Problem.NO_KEY, voice.problem)
++        assertNull(voice.sound("Xin chào", 1f))
++        assertEquals(1, tickets, "asks again only after a pause")
++        ticketStatus = 200
++        speechStatus = 429
++        clock += 10 * 60_000
++        assertNull(voice.sound("Xin chào", 1f))
++        assertEquals(NeuralVoice.Problem.UNAVAILABLE, voice.problem)
++        speechStatus = 200
++        clock += 60_000
++        assertNotNull(voice.sound("Xin chào", 1f))
++        assertNull(voice.problem)
++    }
++
++    @Test
++    fun readsInOrderAndStops() = runBlocking {
++        val played = CopyOnWriteArrayList<Int>()
++        val windows = WindowsVoice()
++        try {
++            val narrator = Narrator(scope, voice(), windows, {}) { sound, keepGoing ->
++                played += sound.size
++                while (keepGoing()) Thread.sleep(5)
++                true
++            }
++            narrator.speak("Một", 1f)
++            delay(700)
++            assertEquals(1, played.size)
++            narrator.speak("Hai", 1f)
++            narrator.stop()
++            delay(400)
++            assertEquals(1, played.size, "a stopped line is not read")
++            narrator.speak("Ba", 1f)
++            delay(700)
++            assertEquals(2, played.size)
++            narrator.stop()
++        } finally {
++            windows.close()
++        }
++    }
++
++    @Test
++    fun findsTheComingLines() {
++        val lines = UpcomingLines.parse(
++            "1\n00:00:01,000 --> 00:00:02,000\n<i>Đi thôi.</i>\n\n2\n00:00:10,000 --> 00:00:11,000\nTôi sẽ không bao giờ quên\nnhững gì anh đã làm.\n\n" +
++                "3\n00:20:00,000 --> 00:20:02,000\nTạm biệt.\n",
++            "https://x/a.srt",
++        )
++        assertContentEquals(listOf("Tôi sẽ không bao giờ quên những gì anh đã làm."), lines.after(5_000).map { it.text }.toList())
++        assertEquals(1.7f, lines.speed("Tôi sẽ không bao giờ quên những gì anh đã làm."))
++        assertEquals(1.05f, lines.speed("Đi thôi."))
++        assertFalse(lines.after(1_500_000).any())
 +    }
 +}
 diff --git a/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/narration/TranslatedSubtitlesTest.kt b/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/narration/TranslatedSubtitlesTest.kt
