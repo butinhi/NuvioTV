@@ -89,3 +89,28 @@ jobs:
         run: |
           & .\gradlew.bat :composeApp:desktopTest --tests "com.nuvio.app.features.narration.*" "-Pnuvio.webview2.dir=$env:WEBVIEW2_ROOT" --no-configuration-cache --no-daemon --info 2>&1 | Tee-Object test.log | Select-String 'NarrationTest|voice=|e: |FAILED|BUILD|AssertionError'
           exit $LASTEXITCODE
+      - name: Open the app and take a picture
+        if: ${{ !cancelled() }}
+        shell: powershell
+        run: |
+          $msi = Get-ChildItem $env:RUNNER_TEMP -Filter 'Nuvio-Windows-*.msi' | Select-Object -First 1
+          $p = Start-Process msiexec.exe -ArgumentList "/i `"$($msi.FullName)`" /qn /norestart" -Wait -PassThru
+          Write-Host "install exit code: $($p.ExitCode)"
+          $exe = Get-ChildItem "$env:ProgramFiles", "$env:LOCALAPPDATA" -Recurse -Filter Nuvio.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) { throw 'Nuvio.exe not found after installing' }
+          $env:SKIKO_RENDER_API = 'SOFTWARE'
+          $app = Start-Process $exe.FullName -PassThru
+          Start-Sleep 60
+          Write-Host "still running: $(-not $app.HasExited)"
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $picture = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+          [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+          $picture.Save("$env:RUNNER_TEMP\man-hinh.png")
+          if ($app.HasExited) { throw "Nuvio closed by itself, code $($app.ExitCode)" }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: man-hinh
+          path: ${{ runner.temp }}/man-hinh.png
+          retention-days: 3

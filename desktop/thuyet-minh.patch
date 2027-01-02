@@ -277,10 +277,10 @@ index 0000000..00af70c
 +}
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/WindowsVoice.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/WindowsVoice.kt
 new file mode 100644
-index 0000000..533a349
+index 0000000..df11a3b
 --- /dev/null
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/WindowsVoice.kt
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,176 @@
 +package com.nuvio.app.features.narration
 +
 +import co.touchlab.kermit.Logger
@@ -298,6 +298,7 @@ index 0000000..533a349
 +    private val onSpeakingChanged: (Boolean) -> Unit = {},
 +    private val onState: (State, String?) -> Unit = { _, _ -> },
 +    language: String = VIETNAMESE,
++    wavFile: File? = null,
 +) {
 +    enum class State { STARTING, READY, NO_VOICE, FAILED }
 +
@@ -310,20 +311,22 @@ index 0000000..533a349
 +    private val timer = Timer("nuvio-narration-volume", true)
 +    private var restoreVolume: TimerTask? = null
 +    private var speaking = false
++    @Volatile
 +    private var closed = false
 +    private var nextId = 0L
 +    private var process: Process? = null
 +    private var input: Writer? = null
 +
 +    init {
-+        thread(name = "nuvio-narration", isDaemon = true) { run(language) }
++        thread(name = "nuvio-narration", isDaemon = true) { run(language, wavFile) }
 +    }
 +
-+    private fun run(language: String) {
++    private fun run(language: String, wavFile: File?) {
 +        try {
 +            val started = ProcessBuilder(
 +                powerShell(), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
 +                "-File", script().path, "-Language", language,
++                *(wavFile?.let { arrayOf("-WavFile", it.path) } ?: emptyArray()),
 +            ).redirectError(ProcessBuilder.Redirect.DISCARD).start()
 +            synchronized(lock) {
 +                if (closed) {
@@ -334,7 +337,7 @@ index 0000000..533a349
 +                input = started.outputStream.writer(Charsets.UTF_8)
 +            }
 +            started.inputStream.bufferedReader(Charsets.UTF_8).forEachLine { handle(it.trimStart('\uFEFF')) }
-+            if (state != State.NO_VOICE) change(State.FAILED)
++            if (state != State.NO_VOICE && !closed) change(State.FAILED)
 +        } catch (error: Exception) {
 +            log.w(error) { "Narration helper stopped" }
 +            if (!closed) change(State.FAILED)
@@ -348,6 +351,7 @@ index 0000000..533a349
 +        when (line.substringBefore('|')) {
 +            "R" -> change(State.READY, value)
 +            "N" -> change(State.NO_VOICE)
++            "F" -> log.w { "Windows could not play a line" }
 +            "B" -> {
 +                val known = synchronized(lock) {
 +                    (value in pending).also { if (it) restoreVolume?.cancel() }
@@ -774,15 +778,16 @@ index abb3471..7d26af2 100644
          owner = "NuvioMedia",
 diff --git a/composeApp/src/desktopMain/resources/narration/doc-tieng-viet.ps1 b/composeApp/src/desktopMain/resources/narration/doc-tieng-viet.ps1
 new file mode 100644
-index 0000000..0094003
+index 0000000..bda36a1
 --- /dev/null
 +++ b/composeApp/src/desktopMain/resources/narration/doc-tieng-viet.ps1
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,81 @@
 +# Reads lines aloud with a Windows voice. Started by Nuvio, ends when Nuvio closes the input.
 +# In:  S|id|rate|base64 text   speak after the lines already waiting
 +#      X                       stop and forget the waiting lines
 +# Out: R|voice name, N (no voice for the language), B|id when a line begins, E|id when it ends
-+param([string]$Language = '42A')
++# WavFile: write the speech to a file instead of the speakers, for tests on machines without sound.
++param([string]$Language = '42A', [string]$WavFile = '')
 +$ErrorActionPreference = 'Stop'
 +[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 +$out = [Console]::Out
@@ -805,6 +810,12 @@ index 0000000..0094003
 +
 +$voice = New-Object -ComObject SAPI.SpVoice
 +$voice.Voice = $token
++if ($WavFile) {
++    $file = New-Object -ComObject SAPI.SpFileStream
++    $file.Format.Type = 22
++    $file.Open($WavFile, 3, $false)
++    $voice.AudioOutputStream = $file
++}
 +Send ('R|' + $token.GetDescription(0))
 +
 +$reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), [System.Text.Encoding]::UTF8)
@@ -820,7 +831,7 @@ index 0000000..0094003
 +        if ($parts[0] -eq 'X') {
 +            $waiting.Clear()
 +            if ($null -ne $current) {
-+                [void]$voice.Speak('', 3)
++                try { [void]$voice.Speak('', 3) } catch { }
 +                Send "E|$current"
 +                $current = $null
 +            }
@@ -837,21 +848,30 @@ index 0000000..0094003
 +        $item = $waiting.Dequeue()
 +        $current = $item[1]
 +        Send "B|$current"
-+        $voice.Rate = [int]$item[2]
-+        # 1 = return at once, 16 = plain text, never markup
-+        [void]$voice.Speak([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($item[3])), 17)
++        try {
++            $voice.Rate = [int]$item[2]
++            # 1 = return at once, 16 = plain text, never markup
++            [void]$voice.Speak([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($item[3])), 17)
++        } catch {
++            # No speakers right now, for example while headphones are being swapped. Later lines may work again.
++            Send "F|$current"
++            Send "E|$current"
++            $current = $null
++        }
 +    }
 +    Start-Sleep -Milliseconds 15
 +}
-+[void]$voice.Speak('', 3)
++try { [void]$voice.Speak('', 3) } catch { }
++if ($WavFile) { $file.Close() }
 diff --git a/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/narration/NarrationTest.kt b/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/narration/NarrationTest.kt
 new file mode 100644
-index 0000000..344a309
+index 0000000..51fa6d4
 --- /dev/null
 +++ b/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/narration/NarrationTest.kt
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,66 @@
 +package com.nuvio.app.features.narration
 +
++import java.io.File
 +import java.util.concurrent.CountDownLatch
 +import java.util.concurrent.TimeUnit
 +import kotlin.test.Test
@@ -887,16 +907,29 @@ index 0000000..344a309
 +        val ready = CountDownLatch(1)
 +        val began = CountDownLatch(1)
 +        val ended = CountDownLatch(1)
++        val wav = File.createTempFile("narration", ".wav")
 +        val voice = WindowsVoice(
 +            onSpeakingChanged = { if (it) began.countDown() else ended.countDown() },
 +            onState = { state, name -> println("voice=$state $name"); if (state == WindowsVoice.State.READY) ready.countDown() },
 +            language = language,
++            wavFile = wav,
 +        )
 +        try {
 +            assertTrue(ready.await(60, TimeUnit.SECONDS), "state ${voice.state}")
 +            voice.speak("Xin chào, đây là giọng thuyết minh.")
 +            assertTrue(began.await(20, TimeUnit.SECONDS), "never began")
 +            assertTrue(ended.await(40, TimeUnit.SECONDS), "never ended")
++            assertEquals(WindowsVoice.State.READY, voice.state)
++            // 22 kHz, 16 bit, mono.
++            val seconds = (wav.length() - 44) / 44_100.0
++            println("voice=seconds $seconds")
++            assertTrue(seconds in 1.0..8.0, "$seconds seconds of speech")
++            voice.speak("Câu thứ hai.")
++            voice.stop()
++            voice.speak("Câu thứ ba, sau khi dừng.")
++            Thread.sleep(3_000)
++            assertEquals(WindowsVoice.State.READY, voice.state)
++            assertTrue((wav.length() - 44) / 44_100.0 > seconds + 0.5, "silent after stop")
 +        } finally {
 +            voice.close()
 +        }
