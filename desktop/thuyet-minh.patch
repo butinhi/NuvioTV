@@ -1,3 +1,18 @@
+diff --git a/composeApp/build.gradle.kts b/composeApp/build.gradle.kts
+index e1c7c8c..3f22805 100644
+--- a/composeApp/build.gradle.kts
++++ b/composeApp/build.gradle.kts
+@@ -489,7 +489,9 @@ val desktopReleaseVersionCode = (
+     ?.takeIf { it.isNotBlank() }
+     ?.toIntOrNull()
+     ?: 1
+-val desktopReleasePackageVersion = jpackageCompatibleVersion(desktopReleaseVersionName)
++// Windows only installs over a lower version, so every build of this edition gets its own number.
++val desktopReleasePackageVersion = System.getenv("NUVIO_PACKAGE_VERSION")?.trim()?.takeIf { it.isNotEmpty() }
++    ?: jpackageCompatibleVersion(desktopReleaseVersionName)
+ val windowsMsiUpgradeUuid = "395990ee-9b8a-3548-922c-e7a23a495b8d"
+ val iosDistribution = (
+     providers.gradleProperty("nuvio.ios.distribution").orNull
 diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.android.kt
 new file mode 100644
 index 0000000..6d66190

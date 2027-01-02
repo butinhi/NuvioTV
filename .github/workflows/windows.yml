@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   windows:
     runs-on: windows-2022
@@ -59,11 +60,15 @@ jobs:
         shell: pwsh
         working-directory: nuvio
         run: |
+          # 0.1.45 in build 9 becomes 0.1.4509: always higher than the build before, so it installs over it.
+          $version = ((Get-Content composeApp\Configuration\DesktopVersion.properties | Select-String '^VERSION_NAME=').Line -split '=')[1].Trim()
+          $n = ($version -split '-')[0].Split('.')
+          $env:NUVIO_PACKAGE_VERSION = "$($n[0]).$($n[1]).$([int]$n[2] * 100 + [int]$env:GITHUB_RUN_NUMBER)"
+          Write-Host "package version $env:NUVIO_PACKAGE_VERSION"
           & .\gradlew.bat :composeApp:packageReleaseMsi "-Pnuvio.webview2.dir=$env:WEBVIEW2_ROOT" "-Pcompose.desktop.packaging.checkJdkVendor=false" --no-configuration-cache --no-daemon --stacktrace
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $msi = Get-ChildItem composeApp\build\compose\release-msis -Filter *.msi | Select-Object -First 1
-          $version = ((Get-Content composeApp\Configuration\DesktopVersion.properties | Select-String '^VERSION_NAME=').Line -split '=')[1].Trim()
-          Copy-Item $msi.FullName "$env:RUNNER_TEMP\Nuvio-Windows-thuyet-minh-$version.msi"
+          Copy-Item $msi.FullName "$env:RUNNER_TEMP\Nuvio-Windows-thuyet-minh-$env:NUVIO_PACKAGE_VERSION.msi"
           Get-ChildItem $env:RUNNER_TEMP -Filter *.msi | Format-List Name, Length
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -92,10 +97,24 @@ jobs:
       - name: Open the app and take a picture
         if: ${{ !cancelled() }}
         shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          # Install the build before this one first, the way it is on the computer that gets the update.
+          $repo = "repos/$env:GITHUB_REPOSITORY/actions"
+          $before = gh api "$repo/workflows/windows.yml/runs?status=success&per_page=1" --jq '.workflow_runs[0].id'
+          $old = if ($before) { gh api "$repo/runs/$before/artifacts" --jq '.artifacts[]|select(.name|endswith(\".msi\"))|.id' }
+          if ($old) {
+            New-Item -ItemType Directory "$env:RUNNER_TEMP\cu" | Out-Null
+            cmd /c "gh api $repo/artifacts/$old/zip > $env:RUNNER_TEMP\cu\cu.msi"
+            $p = Start-Process msiexec.exe -ArgumentList "/i `"$env:RUNNER_TEMP\cu\cu.msi`" /qn /norestart" -Wait -PassThru
+            Write-Host "old build $before, exit code: $($p.ExitCode)"
+          }
           $msi = Get-ChildItem $env:RUNNER_TEMP -Filter 'Nuvio-Windows-*.msi' | Select-Object -First 1
           $p = Start-Process msiexec.exe -ArgumentList "/i `"$($msi.FullName)`" /qn /norestart" -Wait -PassThru
           Write-Host "install exit code: $($p.ExitCode)"
+          if ($p.ExitCode -notin 0, 3010) { throw 'The new build does not install over the old one' }
+          Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object { $_.DisplayName -eq 'Nuvio' } | ForEach-Object { Write-Host "installed: $($_.DisplayVersion)" }
           $exe = Get-ChildItem "$env:ProgramFiles", "$env:LOCALAPPDATA" -Recurse -Filter Nuvio.exe -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $exe) { throw 'Nuvio.exe not found after installing' }
           $env:SKIKO_RENDER_API = 'SOFTWARE'
