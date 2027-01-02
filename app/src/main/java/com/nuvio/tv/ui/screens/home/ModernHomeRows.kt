@@ -2,6 +2,7 @@
 
 package com.nuvio.tv.ui.screens.home
 
+import com.nuvio.tv.ui.components.usableTitleLogo
 import com.nuvio.tv.ui.components.TitleLogoText
 import com.nuvio.tv.ui.theme.NuvioTheme
 
@@ -1176,7 +1177,7 @@ private fun ModernCarouselCard(
             frozenLogoUrlRef[0] = enrichedLogoUrl
         }
     }
-    val effectiveLogoUrl = frozenLogoUrlRef[0]?.takeIf { !it.isPlaceholder() }
+    val effectiveLogoUrl = usableTitleLogo(frozenLogoUrlRef[0]?.takeIf { !it.isPlaceholder() }, item.title)
     // Freeze the backdrop URL for landscape cards - prevents image reload when enrichment updates backdrop.
     val dataFrozenBackdrop = item.heroPreview.frozenBackdropUrl?.takeIf { !it.isPlaceholder() }
     val frozenBackdropUrlRef = remember(item.key) { arrayOf(dataFrozenBackdrop ?: item.heroPreview.backdrop?.takeIf { !it.isPlaceholder() }) }

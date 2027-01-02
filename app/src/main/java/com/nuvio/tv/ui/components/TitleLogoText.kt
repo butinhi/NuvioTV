@@ -19,7 +19,22 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import com.nuvio.tv.R
+import java.text.Normalizer
 import java.util.Locale
+
+private val CombiningMarks = Regex("\\p{Mn}")
+
+/**
+ * Cinemeta's logo images (metahub) are in English. Next to a Vietnamese film name they only hide that name,
+ * and the watch history keeps them for good, so drop them and let the name be drawn instead.
+ */
+internal fun usableTitleLogo(logo: String?, title: String?): String? {
+    if (logo.isNullOrBlank()) return null
+    if (title.isNullOrBlank() || !logo.contains("metahub.space/", ignoreCase = true)) return logo
+    val vietnamese = title.contains('đ', ignoreCase = true) ||
+        CombiningMarks.containsMatchIn(Normalizer.normalize(title, Normalizer.Form.NFD))
+    return if (vietnamese) null else logo
+}
 
 /** One look for a film name. [scale] evens out the different letter widths of the fonts. */
 private class TitleLogoStyle(

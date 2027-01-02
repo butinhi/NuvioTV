@@ -2,6 +2,7 @@
 
 package com.nuvio.tv.ui.screens.stream
 
+import com.nuvio.tv.ui.components.usableTitleLogo
 import androidx.compose.ui.unit.sp
 import com.nuvio.tv.ui.components.TitleLogoText
 import com.nuvio.tv.ui.util.towardEnd
@@ -709,10 +710,11 @@ private fun LeftContentSection(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var logoLoadFailed by remember(logo) { mutableStateOf(false) }
+    val titleLogo = remember(logo, title) { usableTitleLogo(logo, title) }
+    var logoLoadFailed by remember(titleLogo) { mutableStateOf(false) }
     val density = LocalDensity.current
-    val logoModel = remember(context, logo) {
-        logo?.let { image ->
+    val logoModel = remember(context, titleLogo) {
+        titleLogo?.let { image ->
             ImageRequest.Builder(context)
                 .data(image)
                 .crossfade(false)

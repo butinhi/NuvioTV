@@ -295,8 +295,9 @@ private fun HeroCarouselSlide(
     }
     val logoRequestHeightPx = remember(density) { with(density) { 100.dp.roundToPx() }.coerceAtLeast(1) }
 
-    val logoModel = remember(context, item.logo, logoRequestWidthPx, logoRequestHeightPx) {
-        item.logo?.let {
+    val titleLogo = remember(item.logo, item.name) { usableTitleLogo(item.logo, item.name) }
+    val logoModel = remember(context, titleLogo, logoRequestWidthPx, logoRequestHeightPx) {
+        titleLogo?.let {
             ImageRequest.Builder(context)
                 .data(it)
                 .crossfade(true)
@@ -304,8 +305,8 @@ private fun HeroCarouselSlide(
                 .build()
         }
     }
-    var logoLoadFailed by remember(item.logo) { mutableStateOf(false) }
-    val showLogo = !item.logo.isNullOrBlank() && !logoLoadFailed
+    var logoLoadFailed by remember(titleLogo) { mutableStateOf(false) }
+    val showLogo = !titleLogo.isNullOrBlank() && !logoLoadFailed
     val contentTypeText = remember(context, item.apiType) {
         localizedContentType(context, item.apiType).takeIf { it.isNotBlank() }
     }

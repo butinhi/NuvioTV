@@ -295,12 +295,13 @@ fun ContentCard(
             }
             builder.build()
         }
+        val titleLogo = remember(item.logo, item.name) { usableTitleLogo(item.logo, item.name) }
         val logoModel = if (globalLandscape || isBackdropExpanded) {
             val logoRequestHeightPx = remember(density) {
                 with(density) { NuvioTheme.spacing.xxxl.roundToPx() }
             }
-            remember(item.logo, logoRequestWidthPx, logoRequestHeightPx) {
-                item.logo?.let { logoUrl ->
+            remember(titleLogo, logoRequestWidthPx, logoRequestHeightPx) {
+                titleLogo?.let { logoUrl ->
                     ImageRequest.Builder(context)
                         .data(logoUrl)
                         .crossfade(false)
@@ -312,8 +313,8 @@ fun ContentCard(
         } else {
             null
         }
-        var logoLoadFailed by remember(item.logo) { mutableStateOf(false) }
-        val showExpandedLogo = !item.logo.isNullOrBlank() && !logoLoadFailed
+        var logoLoadFailed by remember(titleLogo) { mutableStateOf(false) }
+        val showExpandedLogo = !titleLogo.isNullOrBlank() && !logoLoadFailed
 
         val bgCardColor = NuvioTheme.colors.BackgroundCard
         val backgroundPainter = remember(bgCardColor) { androidx.compose.ui.graphics.painter.ColorPainter(bgCardColor) }
@@ -563,7 +564,7 @@ fun ContentCard(
                 val showLandscapeOverlay = globalLandscape && (isLandscapeBackdropCard || isBackdropExpanded) &&
                     !(useLandscapeAsExpanded && !trailerFirstFrameRendered)
                 val showLandscapeLogoOverlay = showLandscapeOverlay &&
-                    !item.logo.isNullOrBlank() && !logoLoadFailed
+                    !titleLogo.isNullOrBlank() && !logoLoadFailed
                 if (showLandscapeLogoOverlay && logoModel != null) {
                     Box(
                         modifier = Modifier

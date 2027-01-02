@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.components
 
+import androidx.compose.ui.unit.sp
 import com.nuvio.tv.ui.screens.home.continueWatchingItemKey
 
 import android.view.KeyEvent as AndroidKeyEvent
@@ -840,8 +841,6 @@ fun ContinueWatchingCard(
                         ContinueWatchingCardText(
                             episodeStr = episodeStr,
                             titleText = titleText,
-                            titleStyle = titleStyle,
-                            titleMarqueeActive = titleMarqueeActive,
                             episodeTitle = episodeTitle
                         )
                     }
@@ -1120,8 +1119,6 @@ private fun WideCardContent(
 private fun ContinueWatchingCardText(
     episodeStr: String?,
     titleText: String,
-    titleStyle: TextStyle,
-    titleMarqueeActive: Boolean,
     episodeTitle: String?
 ) {
     if (episodeStr != null) {
@@ -1132,12 +1129,10 @@ private fun ContinueWatchingCardText(
         )
     }
 
-    FocusMarqueeText(
+    TitleLogoText(
         text = titleText,
-        focused = titleMarqueeActive,
-        modifier = Modifier.fillMaxWidth(),
-        style = titleStyle.copy(textDirection = titleText.contentTextDirection()),
-        color = NuvioTheme.colors.TextPrimary
+        fontSize = 17.sp,
+        modifier = Modifier.fillMaxWidth(0.75f)
     )
 
     episodeTitle?.let { title ->

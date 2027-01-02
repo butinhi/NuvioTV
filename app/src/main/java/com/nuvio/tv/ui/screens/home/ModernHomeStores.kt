@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.screens.home
 
+import com.nuvio.tv.ui.components.usableTitleLogo
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -37,7 +38,7 @@ internal class EnrichedCardArtStore(
 
     fun currentArt(itemId: String): CardEnrichedArt {
         val meta = latestMap[itemId] ?: return CardEnrichedArt()
-        return CardEnrichedArt(logo = meta.logo, backdropUrl = meta.backdropUrl)
+        return CardEnrichedArt(logo = usableTitleLogo(meta.logo, meta.name), backdropUrl = meta.backdropUrl)
     }
 
     fun register(itemId: String, state: MutableState<CardEnrichedArt>) {

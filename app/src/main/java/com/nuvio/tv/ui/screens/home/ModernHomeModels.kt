@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.screens.home
 
+import com.nuvio.tv.ui.components.usableTitleLogo
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.ui.graphics.Brush
@@ -416,7 +417,7 @@ internal fun buildContinueWatchingItem(
             }
             HeroPreview(
                 title = item.progress.name,
-                logo = item.progress.logo,
+                logo = usableTitleLogo(item.progress.logo, item.progress.name),
                 description = item.episodeDescription ?: item.progress.episodeTitle?.localizeEpisodeTitle(context),
                 contentTypeText = episodeLabel,
                 isSeries = isSeries,
@@ -446,7 +447,7 @@ internal fun buildContinueWatchingItem(
             val episodeLabel = if (episodeTitle != null) "$episodeCode · $episodeTitle" else episodeCode
             HeroPreview(
                 title = item.info.name,
-                logo = item.info.logo,
+                logo = usableTitleLogo(item.info.logo, item.info.name),
                 description = item.info.episodeDescription
                     ?: item.info.episodeTitle?.localizeEpisodeTitle(context)
                     ?: item.info.airDateLabel?.let { airsDateTemplate.format(it) },
@@ -558,7 +559,7 @@ internal fun buildCatalogItem(
 
     val heroPreview = HeroPreview(
         title = item.name,
-        logo = item.logo,
+        logo = usableTitleLogo(item.logo, item.name),
         description = item.description,
         contentTypeText = when (item.apiType.lowercase()) {
             "movie" -> strTypeMovie.ifBlank { item.apiType.replaceFirstChar { ch -> ch.uppercase() } }

@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.screens.detail
 
+import com.nuvio.tv.ui.components.usableTitleLogo
 import androidx.compose.ui.unit.sp
 import com.nuvio.tv.ui.components.TitleLogoText
 import com.nuvio.tv.core.util.formatRuntimeMinutes
@@ -155,17 +156,18 @@ fun HeroContentSection(
     val canToggleWatched = remember(meta) {
         meta.isWatchedAsOneItem() || meta.isSeriesWithWatchableEpisodes()
     }
-    val logoModel =remember(context, meta.logo) {
-        meta.logo?.let { logo ->
+    val titleLogo = remember(meta.logo, meta.name) { usableTitleLogo(meta.logo, meta.name) }
+    val logoModel =remember(context, titleLogo) {
+        titleLogo?.let { logo ->
             ImageRequest.Builder(context)
                 .data(logo)
                 .crossfade(true)
                 .build()
         }
     }
-    var logoLoadFailed by remember(meta.logo) { mutableStateOf(false) }
+    var logoLoadFailed by remember(titleLogo) { mutableStateOf(false) }
     val shouldShowLogo =
-        !meta.logo.isNullOrBlank() &&
+        !titleLogo.isNullOrBlank() &&
             !logoLoadFailed
     val libraryAddPainter = rememberRawSvgPainter(rawIconRes = com.nuvio.tv.R.raw.library_add_plus)
     val trailerPainter = rememberRawSvgPainter(rawIconRes = com.nuvio.tv.R.raw.trailer_play_button)
