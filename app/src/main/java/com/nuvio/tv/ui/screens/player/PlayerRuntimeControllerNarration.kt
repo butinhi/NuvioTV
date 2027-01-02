@@ -2,6 +2,7 @@ package com.nuvio.tv.ui.screens.player
 
 import android.widget.Toast
 import com.nuvio.tv.R
+import com.nuvio.tv.core.unlock.VietnamesePass
 import com.nuvio.tv.ui.screens.player.narration.SubtitleNarrator
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -23,8 +24,15 @@ internal fun PlayerRuntimeController.observeNarration() {
             playerSettingsDataStore.playerSettings
                 .map { it.subtitleStyle.narrationEnabled }
                 .distinctUntilChanged(),
-            _uiState.map { it.isPlaying }.distinctUntilChanged()
-        ) { enabled, playing -> enabled to playing }
+            _uiState.map { it.isPlaying }.distinctUntilChanged(),
+            VietnamesePass.state
+        ) { enabled, playing, pass ->
+            if (enabled && playing && pass == VietnamesePass.State.LOCKED && !narrationLockShown) {
+                narrationLockShown = true
+                Toast.makeText(context, R.string.vi_pass_narration_locked, Toast.LENGTH_LONG).show()
+            }
+            (enabled && pass == VietnamesePass.State.UNLOCKED) to playing
+        }
             .distinctUntilChanged()
             .collectLatest { (enabled, playing) ->
                 if (!enabled) {

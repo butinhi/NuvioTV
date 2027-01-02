@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.screens.player
 
+import com.nuvio.tv.core.unlock.VietnamesePass
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -133,7 +134,7 @@ internal class EmbeddedSubtitleTranslator(
         var lastSentAt = 0L
         var firstBatch = true
         val context = ArrayDeque<String>()
-        while (scope.isActive && isActive) {
+        while (scope.isActive && isActive && VietnamesePass.isUnlocked) {
             val waiting = synchronized(pending) { pending.size }
             val soon = urgent || waiting >= FULL_ENOUGH || System.currentTimeMillis() - lastSentAt >= SMALL_BATCH_GAP_MS
             if (waiting == 0 || !soon) {
@@ -179,7 +180,12 @@ internal class EmbeddedSubtitleTranslator(
             .put("lines", JSONArray(lines))
             .toString()
             .toRequestBody("application/json".toMediaType())
-        client.newCall(Request.Builder().url(ENDPOINT).post(body).build()).execute().use { response ->
+        val pass = VietnamesePass.pass
+        val request = Request.Builder().url(ENDPOINT).post(body)
+            .apply { pass?.let { header(VietnamesePass.HEADER, it) } }
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (response.code == 401) VietnamesePass.rejected(pass)
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
             return JSONObject(response.body?.string().orEmpty()).getJSONArray("lines")
         }

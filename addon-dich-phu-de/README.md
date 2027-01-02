@@ -20,3 +20,7 @@ Nhánh chính: `stable`. Mỗi lần đẩy lên nhánh này, Cloudflare tự c�
 
 `/nen-tang/manifest.json`: phim và loạt phim mới trên Netflix, HBO Max, Apple TV+, Disney+, Prime Video. Cần `TMDB_API_KEY`.
 This product uses the TMDB API but is not endorsed or certified by TMDB. Dữ liệu nền tảng do JustWatch cung cấp.
+
+## Mã khóa
+
+Tạo Secret tên `MA_KHOA` trong Cloudflare (Settings → Variables and Secrets) để khóa thuyết minh, dịch phụ đề, thông tin phim tiếng Việt và phim mới các nền tảng. Xem phim không cần mã. Xóa `MA_KHOA` là mở khóa cho mọi người. Đổi `MA_KHOA`, `GEMINI_API_KEY` hoặc `TMDB_API_KEY` thì các TV phải nhập lại mã.

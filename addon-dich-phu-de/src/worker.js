@@ -4,7 +4,9 @@
 import { metaManifest, vietnameseMeta, checkMetaAi, translatePopular, runModel, hasStrayLetters, MODELS as CLOUDFLARE_MODELS } from './thong-tin.js';
 import { vietnameseCatalog } from './ten-phim.js';
 import { platformManifest, platformCatalog, checkPlatforms } from './nen-tang.js';
+import { isAllowed, isLocked, unlock } from './khoa.js';
 
+const CINEMETA = 'https://v3-cinemeta.strem.io';
 const UPSTREAM = 'https://opensubtitles-v3.strem.io';
 // Thử lần lượt: model đầu hết lượt hoặc bị khoá thì sang model sau.
 const MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.8-flash'];
@@ -13,6 +15,7 @@ const REPLY_DEADLINE_MS = 19000;
 const MAX_PARALLEL = 10;
 const MIN_CHUNK = 60;
 const KEEP_SECONDS = 60 * 60 * 24 * 90;
+const NO_STORE = { 'cache-control': 'no-store' };
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
 
 export default {
@@ -35,12 +38,20 @@ export default {
     const base = url.origin + (pass ? '/' + encodeURIComponent(pass) : '');
     try {
       if (path === '/manifest.json') return json(manifest());
-      if (path === '/kiem-tra') return await checkPage(env, ctx);
+      if (path === '/mo-khoa' && request.method === 'POST') {
+        const { status, body } = await unlock(request, env);
+        return json(body, status, NO_STORE);
+      }
+      if (path === '/kiem-tra') return await guardedCheckPage(request, env, ctx);
+      const allowed = await isAllowed(request, url, env);
+      if (!allowed && (path === '/dich-cau' || path === '/dich.srt')) return json({ error: 'can-ma' }, 401, NO_STORE);
       if (path === '/dich-cau' && request.method === 'POST') return await translateLines(request, env);
       if (path === '/dich.srt') return await translated(url, env, ctx);
       if (path === '/phim/manifest.json') return json(metaManifest());
       const film = path.match(/^\/phim\/meta\/(movie|series)\/(tt\d+)\.json$/);
       if (film) {
+        // Không có mã thì vẫn xem được thông tin gốc, chỉ không được dịch.
+        if (!allowed) return original(`/meta/${film[1]}/${film[2]}.json`);
         const result = await vietnameseMeta(film[1], film[2], env, ctx, askGemini);
         if (!result) return json({ meta: null }, 404);
         // Chưa dịch đủ thì cho app hỏi lại sớm.
@@ -49,6 +60,7 @@ export default {
       // App lấy danh sách Cinemeta qua đây để có tên phim tiếng Việt.
       const named = url.pathname.match(/^\/ten-viet\/catalog\/(movie|series)\/([^?]+)\.json$/);
       if (named) {
+        if (!allowed) return original(`/catalog/${named[1]}/${named[2]}.json`);
         const result = await vietnameseCatalog(named[1], named[2], env, ctx);
         if (!result) return json({ metas: [] }, 502);
         return json(result.body, 200, { 'cache-control': `max-age=${result.complete ? 3600 : 60}` });
@@ -56,6 +68,7 @@ export default {
       if (path === '/nen-tang/manifest.json') return json(platformManifest());
       const list = path.match(/^\/nen-tang\/catalog\/(movie|series)\/([a-z-]+)(?:\/([^/]+))?\.json$/);
       if (list) {
+        if (!allowed) return json({ metas: [] }, 200, NO_STORE);
         const skip = Number(new URLSearchParams(list[3] || '').get('skip')) || 0;
         const result = await platformCatalog(list[1], list[2], skip, env, ctx).catch((e) => {
           console.error(e);
@@ -65,7 +78,7 @@ export default {
         return json({ metas: result.metas }, 200, { 'cache-control': `max-age=${result.metas.length && result.complete ? 3600 : 60}` });
       }
       const match = path.match(/^\/subtitles\/(movie|series)\/([^/]+?)(?:\/([^/]+))?\.json$/);
-      if (match) return json({ subtitles: await listSubtitles(match, base) });
+      if (match) return json({ subtitles: await listSubtitles(match, base, allowed, url.searchParams.get('khoa') || request.headers.get('x-khoa')) });
       return homePage(url, false, base);
     } catch (error) {
       console.error(error);
@@ -114,7 +127,7 @@ function manifest() {
 
 // ---------- Danh sách phụ đề ----------
 
-async function listSubtitles([, type, id, extra], base) {
+async function listSubtitles([, type, id, extra], base, allowed, pass) {
   const response = await fetch(`${UPSTREAM}/subtitles/${type}/${id}${extra ? '/' + extra : ''}.json`, { cf: { cacheEverything: true, cacheTtlByStatus: { '200-299': 14400 } } });
   if (!response.ok) throw new Error(`OpenSubtitles trả về lỗi ${response.status}`);
   const all = (await response.json()).subtitles || [];
@@ -123,11 +136,12 @@ async function listSubtitles([, type, id, extra], base) {
 
   const vietnamese = ranked(all.filter((s) => s.lang === 'vie')).slice(0, 5)
     .map((s) => ({ id: `vi-${s.id}`, url: s.url, lang: 'vie', label: 'Có sẵn · ' + releaseName(s) }));
+  if (!allowed) return vietnamese;
   let sources = all.filter((s) => s.lang === 'eng');
   if (!sources.length) sources = all.filter((s) => s.lang !== 'vie');
   const machine = ranked(sources).slice(0, 3).map((s) => ({
     id: `ai-${s.id}`,
-    url: `${base}/dich.srt?u=${encodeURIComponent(s.url)}&n=${encodeURIComponent(releaseName(s))}`,
+    url: `${base}/dich.srt?u=${encodeURIComponent(s.url)}&n=${encodeURIComponent(releaseName(s))}${pass ? '&khoa=' + encodeURIComponent(pass) : ''}`,
     lang: 'vie',
     label: 'AI dịch · ' + releaseName(s),
   }));
@@ -364,10 +378,28 @@ function parseSrt(text) {
 
 // ---------- Trang web ----------
 
-async function checkPage(env, ctx) {
+const original = (path) => new Response(null, { status: 302, headers: { ...CORS, ...NO_STORE, location: CINEMETA + path } });
+
+/** Trang kiểm tra có gọi AI, nên khi đã khóa thì phải nhập mã mới chạy. */
+async function guardedCheckPage(request, env, ctx) {
+  if (!isLocked(env)) return checkPage(env, ctx, '<p>🔓 Chưa đặt mã khóa (MA_KHOA): ai có link cũng dùng được.</p>');
+  let note = '';
+  if (request.method === 'POST') {
+    const form = await request.formData().catch(() => null);
+    const code = form?.get('ma');
+    const attempt = new Request(request.url, { method: 'POST', headers: { 'cf-connecting-ip': request.headers.get('cf-connecting-ip') || '' }, body: JSON.stringify({ code: String(code || '') }) });
+    const { status } = await unlock(attempt, env);
+    if (status === 200) return checkPage(env, ctx, '<p>🔒 Đã khóa. Mã bạn vừa nhập là đúng.</p>');
+    note = status === 429 ? '<p>❌ Thử quá nhiều lần, chờ một phút rồi thử lại.</p>' : '<p>❌ Sai mã.</p>';
+  }
+  return page(`<h1>🔒 Đã khóa</h1><p>Nhập mã bạn đặt ở MA_KHOA để kiểm tra:</p>${note}
+    <form method="post"><input name="ma" type="password" autocomplete="off" required style="font:inherit;padding:8px"> <button style="font:inherit;padding:8px 16px">Kiểm tra</button></form>`);
+}
+
+async function checkPage(env, ctx, lockNote) {
   const problem = { text: '' };
   const [answer, film, platforms] = await Promise.all([askGemini(prompt('', '', '0|Hello, my friend.'), env, problem), checkMetaAi(env), checkPlatforms(env, ctx)]);
-  return page((answer
+  return page(lockNote + (answer
     ? `<h1>✅ Hoạt động tốt</h1><p>Gemini dịch thử: <b>${escapeHtml(answer.replace(/^0\|/, ''))}</b></p>
        <p>Kho lưu bản dịch: ${env.PHU_DE ? 'có' : 'chưa gắn (vẫn dùng được, nhưng mỗi lần xem phải dịch lại)'}</p>`
     : `<h1>❌ Chưa dịch được</h1><p>Lý do: <b>${escapeHtml(problem.text)}</b></p>`)

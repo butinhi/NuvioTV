@@ -697,6 +697,7 @@ class PlayerRuntimeController(
     internal val narrationReadsSubtitle = MutableStateFlow(false)
     internal val narrationVolumeActive = MutableStateFlow(false)
     internal var narrationVolumeScale: Float = 1f
+    internal var narrationLockShown = false
     internal val styledSubtitles = StyledSubtitlePresenter()
     internal var mpvInitializationInProgress: Boolean = false
     internal var mpvMediaLoadPrepared: Boolean = false

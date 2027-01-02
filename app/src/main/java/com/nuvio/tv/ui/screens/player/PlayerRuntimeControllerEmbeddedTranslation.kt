@@ -1,7 +1,9 @@
 package com.nuvio.tv.ui.screens.player
 
 import com.nuvio.tv.R
+import com.nuvio.tv.core.unlock.VietnamesePass
 import com.nuvio.tv.domain.model.Subtitle
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -16,12 +18,15 @@ internal fun Subtitle.isEmbeddedTranslation(): Boolean = url == EMBEDDED_TRANSLA
 /** Offers "translate the film's own subtitle" in the Vietnamese group, after every ready-made subtitle. */
 internal fun PlayerRuntimeController.observeEmbeddedTranslation() {
     scope.launch {
-        _uiState
-            .map { Triple(it.addonSubtitles, it.subtitleTracks, it.isLoadingAddonSubtitles) }
-            .distinctUntilChanged()
+        combine(
+            _uiState
+                .map { Triple(it.addonSubtitles, it.subtitleTracks, it.isLoadingAddonSubtitles) }
+                .distinctUntilChanged(),
+            VietnamesePass.state
+        ) { subtitles, _ -> subtitles }
             .collect { (subtitles, _, loading) ->
                 val offered = subtitles.any { it.isEmbeddedTranslation() }
-                val source = if (loading || isUsingMpvEngine()) null else embeddedTranslationSource()
+                val source = if (loading || isUsingMpvEngine() || !VietnamesePass.isUnlocked) null else embeddedTranslationSource()
                 when {
                     source != null && !offered -> {
                         val option = embeddedTranslationOption(source)

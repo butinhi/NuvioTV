@@ -1,6 +1,11 @@
 package com.nuvio.tv.ui.screens.settings
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.stringResource
@@ -14,6 +19,8 @@ import com.nuvio.tv.data.local.PlayerSettings
 import com.nuvio.tv.data.local.SubtitleLanguageOption
 import com.nuvio.tv.data.local.SubtitleStyleSettings
 import com.nuvio.tv.data.local.displayName
+import com.nuvio.tv.core.unlock.VietnamesePass
+import com.nuvio.tv.ui.components.VietnamesePassDialog
 import com.nuvio.tv.ui.theme.NuvioPrimitives
 
 internal val SubtitleSettingsTextColors = listOf(
@@ -92,11 +99,37 @@ internal fun PlaybackSubtitlesSection(
         onToggle = { onUpdate { setSubtitleStripSdh(!style.stripSdh) } },
         enabled = enabled
     )
+    val passState by VietnamesePass.state.collectAsState()
+    val unlocked = passState == VietnamesePass.State.UNLOCKED
+    var askingCode by remember { mutableStateOf(false) }
+    var turnOnAfterCode by remember { mutableStateOf(false) }
+    if (askingCode) {
+        VietnamesePassDialog(
+            onUnlocked = {
+                askingCode = false
+                if (turnOnAfterCode) onUpdate { setSubtitleNarrationEnabled(true) }
+            },
+            onDismiss = { askingCode = false }
+        )
+    }
+    SettingsActionRow(
+        title = stringResource(R.string.vi_pass_title),
+        subtitle = stringResource(R.string.vi_pass_desc),
+        value = stringResource(if (unlocked) R.string.vi_pass_state_unlocked else R.string.vi_pass_state_locked),
+        onClick = { turnOnAfterCode = false; askingCode = true }
+    )
     SettingsToggleRow(
         title = stringResource(R.string.sub_narration),
         subtitle = stringResource(R.string.sub_narration_desc),
-        checked = style.narrationEnabled,
-        onToggle = { onUpdate { setSubtitleNarrationEnabled(!style.narrationEnabled) } },
+        checked = style.narrationEnabled && unlocked,
+        onToggle = {
+            if (unlocked) {
+                onUpdate { setSubtitleNarrationEnabled(!style.narrationEnabled) }
+            } else {
+                turnOnAfterCode = true
+                askingCode = true
+            }
+        },
         enabled = enabled
     )
     SettingsToggleRow(
@@ -104,7 +137,7 @@ internal fun PlaybackSubtitlesSection(
         subtitle = stringResource(R.string.sub_narration_hide_text_desc),
         checked = style.narrationHideSubtitles,
         onToggle = { onUpdate { setNarrationHideSubtitles(!style.narrationHideSubtitles) } },
-        enabled = enabled && style.narrationEnabled
+        enabled = enabled && style.narrationEnabled && unlocked
     )
 
     SettingsSectionLabel(text = stringResource(R.string.sub_style_label))

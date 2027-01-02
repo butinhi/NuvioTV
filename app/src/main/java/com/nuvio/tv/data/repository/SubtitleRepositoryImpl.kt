@@ -1,5 +1,6 @@
 package com.nuvio.tv.data.repository
 
+import com.nuvio.tv.core.unlock.VietnamesePass
 import android.content.Context
 import android.util.Log
 import com.nuvio.tv.core.network.NetworkResult
@@ -245,10 +246,11 @@ class SubtitleRepositoryImpl @Inject constructor(
         val vietnamese = ranked.filter { it.lang == "vie" }.take(5).map { item ->
             translatedSubtitle(addon, "vi-${item.id}", item.url.orEmpty(), "Có sẵn · ${releaseName(item)}")
         }
+        val pass = VietnamesePass.pass ?: return vietnamese
         val sources = ranked.filter { it.lang == "eng" }.ifEmpty { ranked.filter { it.lang != "vie" } }
         val machine = sources.take(3).map { item ->
             val name = releaseName(item)
-            val url = "$TRANSLATION_ADDON/dich.srt?u=${encodePathSegment(item.url.orEmpty())}&n=${encodePathSegment(name)}"
+            val url = "$TRANSLATION_ADDON/dich.srt?u=${encodePathSegment(item.url.orEmpty())}&n=${encodePathSegment(name)}&khoa=${encodePathSegment(pass)}"
             translatedSubtitle(addon, "ai-${item.id}", url, "AI dịch · $name")
         }
         return vietnamese + machine

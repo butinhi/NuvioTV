@@ -9,5 +9,7 @@
   "placement": { "region": "aws:us-east-1" },
   "triggers": { "crons": ["*/10 * * * *"] },
   "ai": { "binding": "AI" },
-  "kv_namespaces": [{ "binding": "PHU_DE" }]
+  "kv_namespaces": [{ "binding": "PHU_DE" }],
+  // Slows down anyone guessing the unlock code.
+  "ratelimits": [{ "name": "THU_MA", "namespace_id": "7301", "simple": { "limit": 8, "period": 60 } }]
 }

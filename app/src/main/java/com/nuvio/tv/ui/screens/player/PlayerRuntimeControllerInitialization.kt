@@ -982,7 +982,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                 playbackSpeedProvider = { _uiState.value.playbackSpeed },
                 // A bitstream cannot be ducked or mixed with the narration voice.
                 initialForcePcm = hasTriedAudioPcmFallback || isBluetoothAudioOutput ||
-                    playerSettings.subtitleStyle.narrationEnabled,
+                    (playerSettings.subtitleStyle.narrationEnabled && com.nuvio.tv.core.unlock.VietnamesePass.isUnlocked),
                 preferSoftwareAudioOnly = isBluetoothAudioOutput,
                 mapDv7ToHevc = mapDv7ToHevcEnabled,
                 isInBackgroundProvider = { isInBackground },

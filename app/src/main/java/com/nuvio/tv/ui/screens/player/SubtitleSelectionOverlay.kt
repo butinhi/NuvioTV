@@ -934,17 +934,30 @@ private fun SubtitleStyleRail(
                 }
             }
             item {
+                val unlocked = com.nuvio.tv.core.unlock.VietnamesePass.state.collectAsState().value ==
+                    com.nuvio.tv.core.unlock.VietnamesePass.State.UNLOCKED
+                val narrating = subtitleStyle.narrationEnabled && unlocked
+                var askingCode by remember { mutableStateOf(false) }
+                if (askingCode) {
+                    com.nuvio.tv.ui.components.VietnamesePassDialog(
+                        onUnlocked = {
+                            askingCode = false
+                            onEvent(PlayerEvent.OnSetSubtitleNarration(true))
+                        },
+                        onDismiss = { askingCode = false }
+                    )
+                }
                 OverlaySectionCard(
                     title = stringResource(R.string.sub_narration)
                 ) {
                     ToggleChip(
-                        label = if (subtitleStyle.narrationEnabled) stringResource(R.string.subtitle_style_on) else stringResource(R.string.subtitle_style_off),
-                        isEnabled = subtitleStyle.narrationEnabled,
+                        label = if (narrating) stringResource(R.string.subtitle_style_on) else stringResource(R.string.subtitle_style_off),
+                        isEnabled = narrating,
                         onMoveLeft = onMoveLeft,
                         focusRequester = focusRequesters[StyleFocusKey.Narration],
                         focusKey = StyleFocusKey.Narration,
                         onFocused = onStyleFocused,
-                        onClick = { onEvent(PlayerEvent.OnSetSubtitleNarration(!subtitleStyle.narrationEnabled)) }
+                        onClick = { if (unlocked) onEvent(PlayerEvent.OnSetSubtitleNarration(!subtitleStyle.narrationEnabled)) else askingCode = true }
                     )
                 }
             }
