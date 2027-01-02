@@ -20,13 +20,14 @@ export const PLATFORMS = {
 };
 
 // Phim mới theo nước sản xuất, không kể nền tảng. Phim Việt và Thái ít người chấm điểm trên TMDB nên đặt mức thấp.
+// Phim Việt có mã IMDb còn ít, nên lấy trong ba năm cho đủ một hàng.
 const ANIMATION = '16';
 export const COUNTRIES = {
   'han-quoc': { name: 'Hàn Quốc mới', country: 'KR', votes: [5, 3] },
   'trung-quoc': { name: 'Trung Quốc mới', country: 'CN', votes: [5, 3] },
   'nhat-ban': { name: 'Nhật Bản mới', country: 'JP', votes: [5, 2], without: ANIMATION },
   anime: { name: 'Anime mới', country: 'JP', votes: [3, 5], genre: ANIMATION },
-  'viet-nam': { name: 'Việt Nam mới', country: 'VN', votes: [1, 0] },
+  'viet-nam': { name: 'Việt Nam mới', country: 'VN', votes: [3, 1], days: 1095 },
   'thai-lan': { name: 'Thái Lan mới', country: 'TH', votes: [2, 1] },
 };
 // Bỏ tin tức, truyền hình thực tế và tọa đàm phát hằng ngày, kẻo chúng chiếm hết danh sách.
@@ -61,7 +62,7 @@ export async function platformCatalog(type, id, skip, env, ctx) {
   if (!platform && !country) return null;
   const excluded = country && [country.without, type === 'series' && NOT_DRAMA].filter(Boolean).join(',');
   const page = Math.ceil(Math.max(0, skip) / PAGE_SIZE) + 1;
-  const key = `nentang4:${type}:${id}:${page}`;
+  const key = `nentang5:${type}:${id}:${page}`;
   const saved = env.PHU_DE ? await env.PHU_DE.get(key) : null;
   if (saved) return finish(JSON.parse(saved), env, ctx);
 
@@ -82,7 +83,7 @@ export async function platformCatalog(type, id, skip, env, ctx) {
       ...(country.genre && { with_genres: country.genre }),
       ...(excluded && { without_genres: excluded }),
     }),
-    [`${date}.gte`]: day(-365),
+    [`${date}.gte`]: day(-(country?.days || 365)),
     [`${date}.lte`]: day(0),
     sort_by: `${date}.desc`,
     include_adult: 'false',
