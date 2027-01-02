@@ -156,10 +156,10 @@ index 86cb9ef..b82c51b 100644
              isTablet = isTablet,
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/NarrationSettings.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/NarrationSettings.kt
 new file mode 100644
-index 0000000..332fc16
+index 0000000..441568c
 --- /dev/null
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/NarrationSettings.kt
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,120 @@
 +package com.nuvio.app.features.narration
 +
 +import co.touchlab.kermit.Logger
@@ -185,6 +185,8 @@ index 0000000..332fc16
 +    val enabled: Boolean,
 +    /** How loud the film stays while a line is read, in percent. */
 +    val filmVolume: Int,
++    /** Only listen: the line that is read is not shown. */
++    val hideSubtitles: Boolean,
 +    /** Given by the owner's server for the right code; the code itself is never kept. */
 +    val pass: String?,
 +) {
@@ -197,6 +199,7 @@ index 0000000..332fc16
 +    const val SERVER = "https://nuviotv.18120.workers.dev"
 +    private const val ENABLED = "enabled"
 +    private const val FILM_VOLUME = "film_volume"
++    private const val HIDE_SUBTITLES = "hide_subtitles"
 +    private const val PASS = "pass"
 +    private val log = Logger.withTag("NarrationSettings")
 +    private val store = DesktopStorage.store("nuvio_narration")
@@ -206,6 +209,7 @@ index 0000000..332fc16
 +        NarrationState(
 +            enabled = store.getBoolean(ENABLED) ?: false,
 +            filmVolume = (store.getFloat(FILM_VOLUME)?.toInt() ?: 60).coerceIn(0, 100),
++            hideSubtitles = store.getBoolean(HIDE_SUBTITLES) ?: false,
 +            pass = store.getString(PASS)?.takeIf { it.isNotBlank() },
 +        ),
 +    )
@@ -222,6 +226,11 @@ index 0000000..332fc16
 +    fun setEnabled(value: Boolean) {
 +        store.putBoolean(ENABLED, value)
 +        _state.update { it.copy(enabled = value) }
++    }
++
++    fun setHideSubtitles(value: Boolean) {
++        store.putBoolean(HIDE_SUBTITLES, value)
++        _state.update { it.copy(hideSubtitles = value) }
 +    }
 +
 +    fun setFilmVolume(value: Int) {
@@ -338,10 +347,10 @@ index 0000000..b3b09c1
 +}
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/PlayerNarration.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/PlayerNarration.kt
 new file mode 100644
-index 0000000..b5189d8
+index 0000000..839d4bc
 --- /dev/null
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/PlayerNarration.kt
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,84 @@
 +package com.nuvio.app.features.narration
 +
 +import com.nuvio.app.features.player.desktop.NativePlayerController
@@ -377,6 +386,7 @@ index 0000000..b5189d8
 +        } finally {
 +            voice.close()
 +            controller.setNarrationVolume(1f)
++            controller.setSubtitleHiddenByNarration(false)
 +        }
 +    }
 +}
@@ -404,6 +414,7 @@ index 0000000..b5189d8
 +    var lastText = ""
 +    var lastPosition = 0L
 +    var playing = false
++    var readsSubtitle = false
 +    while (true) {
 +        delay(POLL_MS)
 +        if (voice.state != WindowsVoice.State.READY) continue
@@ -413,10 +424,15 @@ index 0000000..b5189d8
 +        if ((playing && !frame.playing) || (jumped && lastText.isNotEmpty())) voice.stop()
 +        if (jumped) lastText = ""
 +        playing = frame.playing
++        controller.setSubtitleHiddenByNarration(readsSubtitle && NarrationSettings.state.value.hideSubtitles)
 +        if (!playing || frame.text == lastText) continue
 +        lastText = frame.text
 +        val line = NarrationText.clean(frame.text)
-+        if (line.isNotEmpty() && detector.accepts(line)) voice.speak(line)
++        if (line.isEmpty()) continue
++        // A subtitle in another language is not read, so it has to stay visible.
++        readsSubtitle = detector.accepts(line)
++        controller.setSubtitleHiddenByNarration(readsSubtitle && NarrationSettings.state.value.hideSubtitles)
++        if (readsSubtitle) voice.speak(line)
 +    }
 +}
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/WindowsVoice.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/WindowsVoice.kt
@@ -625,18 +641,21 @@ index 0e5e5d0..5dd3b9d 100644
          controller.setResizeMode(resizeMode)
      }
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerController.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerController.kt
-index a171ca7..66bd6d3 100644
+index a171ca7..93ac428 100644
 --- a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerController.kt
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerController.kt
-@@ -124,6 +124,7 @@ internal class NativePlayerController(
+@@ -124,6 +124,10 @@ internal class NativePlayerController(
      private var terminalReleaseFailure: String? = null
      private var controlsState = PlayerControlsState()
      private var pictureInPictureActive = false
 +    private var narrationVolume = 1f
++    private var subtitleVisible = true
++    private var subtitleHiddenByNarration = false
++    private var narrationVisibilityHandle = 0L
      @Volatile
      private var currentVolumeLevel = rememberedVolumeLevel.coerceDesktopPlayerVolumeLevel()
      private var pendingSubtitleDelayMs: Int? = null
-@@ -776,7 +777,7 @@ internal class NativePlayerController(
+@@ -776,7 +780,7 @@ internal class NativePlayerController(
              rememberedVolumeLevel = nextLevel
              currentVolumeLevel = nextLevel
              DesktopPlayerVolumeStorage.saveVolumeLevel(nextLevel)
@@ -645,7 +664,7 @@ index a171ca7..66bd6d3 100644
              controlsState = controlsState.copy(volumeLevel = nextLevel)
              updateControls(controlsState)
          }
-@@ -788,7 +789,7 @@ internal class NativePlayerController(
+@@ -788,7 +792,7 @@ internal class NativePlayerController(
          if (current != 0L) {
              val nextLevel = level.coerceDesktopPlayerVolumeLevel()
              currentVolumeLevel = nextLevel
@@ -654,7 +673,7 @@ index a171ca7..66bd6d3 100644
              controlsState = controlsState.copy(volumeLevel = nextLevel)
              updateControls(controlsState)
          }
-@@ -800,11 +801,32 @@ internal class NativePlayerController(
+@@ -800,11 +804,32 @@ internal class NativePlayerController(
          if (current == 0L) return
          val level = rememberedVolumeLevel.coerceDesktopPlayerVolumeLevel()
          currentVolumeLevel = level
@@ -688,12 +707,34 @@ index a171ca7..66bd6d3 100644
      private fun fallbackSeekBy(offsetMs: Long) {
          val current = handle
          if (current != 0L) {
+@@ -1282,8 +1307,20 @@ internal class NativePlayerController(
+         applyPendingSubtitleSettings()
+     }
+ 
++    @Synchronized
+     override fun setSubtitleVisible(visible: Boolean) {
+-        handle.takeIf { it != 0L }?.let { NativePlayerBridge.setSubtitleVisible(it, visible) }
++        subtitleVisible = visible
++        readState(Unit) { NativePlayerBridge.setSubtitleVisible(it, visible && !subtitleHiddenByNarration) }
++    }
++
++    /** Hides the text while it is read aloud. The player still reports the line, so narration goes on. */
++    @Synchronized
++    fun setSubtitleHiddenByNarration(hidden: Boolean) = readState(Unit) { current ->
++        // A new film starts with visible subtitles again, so remember which one was told.
++        if (subtitleHiddenByNarration == hidden && narrationVisibilityHandle == current) return@readState
++        if (hidden || subtitleHiddenByNarration) NativePlayerBridge.setSubtitleVisible(current, subtitleVisible && !hidden)
++        subtitleHiddenByNarration = hidden
++        narrationVisibilityHandle = current
+     }
+ 
+     override fun setSubtitleDelayMs(delayMs: Int) {
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.desktop.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.desktop.kt
 new file mode 100644
-index 0000000..35ceb58
+index 0000000..2487348
 --- /dev/null
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.desktop.kt
-@@ -0,0 +1,214 @@
+@@ -0,0 +1,223 @@
 +package com.nuvio.app.features.settings
 +
 +import androidx.compose.foundation.layout.fillMaxWidth
@@ -764,6 +805,15 @@ index 0000000..35ceb58
 +                isTablet = isTablet,
 +                enabled = state.active,
 +                onValueChange = NarrationSettings::setFilmVolume,
++            )
++            SettingsGroupDivider(isTablet = isTablet)
++            SettingsSwitchRow(
++                title = "Ẩn phụ đề khi thuyết minh",
++                description = "Chỉ nghe giọng đọc, không hiện chữ. Phụ đề tiếng khác vẫn hiện bình thường.",
++                checked = state.hideSubtitles,
++                enabled = state.active,
++                isTablet = isTablet,
++                onCheckedChange = NarrationSettings::setHideSubtitles,
 +            )
 +            SettingsGroupDivider(isTablet = isTablet)
 +            SettingsNavigationRow(
