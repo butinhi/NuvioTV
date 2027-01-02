@@ -2,32 +2,47 @@ name: Xem thu Windows
 on:
   workflow_dispatch:
     inputs:
-      old: { required: true, type: string }
-      new: { required: true, type: string }
+      run: { required: true, type: string }
+      clicks: { description: 'x,y;x,y', default: '', type: string }
 permissions:
   actions: read
   contents: read
 jobs:
   look:
     runs-on: windows-2022
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
-          OLD: ${{ inputs.old }}
-          NEW: ${{ inputs.new }}
+          RUN: ${{ inputs.run }}
+          CLICKS: ${{ inputs.clicks }}
         run: |
-          $i = 0
-          foreach ($run in $env:OLD, $env:NEW) {
-            $i++
-            $id = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$run/artifacts" --jq '.artifacts[]|select(.name|endswith(\".msi\"))|.id'
-            $m = "$env:RUNNER_TEMP\m$i.msi"
-            cmd /c "gh api repos/$env:GITHUB_REPOSITORY/actions/artifacts/$id/zip > $m"
-            $p = Start-Process msiexec.exe -ArgumentList "/i $m /qn /norestart /l*v $env:RUNNER_TEMP\l$i.log" -Wait -PassThru
-            Write-Host "== $run exit $($p.ExitCode)"
-            foreach ($d in "$env:ProgramFiles\Nuvio", "${env:ProgramFiles(x86)}\Nuvio", "$env:LOCALAPPDATA\Nuvio", "$env:LOCALAPPDATA\Programs\Nuvio") {
-              if (Test-Path $d) { $f = Get-ChildItem $d -Recurse -File; Write-Host "== $d files $($f.Count)"; $f | Where-Object { $_.Name -like '*.exe' -or $_.Name -like 'Nuvio*' } | ForEach-Object { Write-Host "== $($_.FullName) $($_.Length) v$($_.VersionInfo.FileVersion)" } }
-            }
+          $dir = "$env:RUNNER_TEMP\msi"; New-Item -ItemType Directory $dir | Out-Null
+          $id = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:RUN/artifacts" --jq '.artifacts[]|select(.name|endswith(\".msi\"))|.id'
+          cmd /c "gh api repos/$env:GITHUB_REPOSITORY/actions/artifacts/$id/zip > $dir\a.msi"
+          $p = Start-Process msiexec.exe -ArgumentList "/i $dir\a.msi /qn /norestart" -Wait -PassThru
+          Write-Host "install $($p.ExitCode) size $((Get-Item $dir\a.msi).Length)"
+          $exe = Get-ChildItem "$env:ProgramFiles\Nuvio*", "$env:LOCALAPPDATA\Nuvio*", "$env:LOCALAPPDATA\Programs" -Recurse -Filter Nuvio.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          $env:SKIKO_RENDER_API = 'SOFTWARE'
+          $app = Start-Process $exe.FullName -PassThru
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type 'using System;using System.Runtime.InteropServices;public class M{[DllImport("user32.dll")]public static extern bool SetCursorPos(int x,int y);[DllImport("user32.dll")]public static extern void mouse_event(uint f,int x,int y,int d,int e);}'
+          function Shot($n) {
+            $a = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $b = New-Object System.Drawing.Bitmap $a.Width, $a.Height
+            [System.Drawing.Graphics]::FromImage($b).CopyFromScreen($a.Location, [System.Drawing.Point]::Empty, $a.Size)
+            $m = New-Object IO.MemoryStream; $b.Save($m, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+            $t = [Convert]::ToBase64String($m.ToArray())
+            Write-Host "size $($a.Width)x$($a.Height)"
+            for ($i = 0; $i -lt $t.Length; $i += 4000) { Write-Host ("IMG$n|" + $t.Substring($i, [Math]::Min(4000, $t.Length - $i))) }
           }
-          Get-Content "$env:RUNNER_TEMP\l2.log" | Select-String 'Nuvio\.exe|REINSTALLMODE|INSTALLDIR|RemoveExistingProducts|Won.t|Disallowing|MigrateFeature|Feature:|Action start' | Select-Object -First 120 | ForEach-Object { Write-Host "LOG $($_.Line)" }
+          Start-Sleep 45; Shot 0
+          $n = 1
+          foreach ($c in $env:CLICKS.Split(';')) { if (-not $c) { continue }
+            $v = $c.Split(',')
+            if ($v[0] -eq 'w') { [M]::mouse_event(0x800, 0, 0, [int]$v[1], 0) }
+            elseif ($v[0] -eq 'k') { [System.Windows.Forms.SendKeys]::SendWait($v[1]) }
+            else { [void][M]::SetCursorPos([int]$v[0], [int]$v[1]); Start-Sleep -Milliseconds 200; [M]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 80; [M]::mouse_event(4, 0, 0, 0, 0) }
+            Start-Sleep 6; Shot $n; $n++ }
+          Write-Host "running: $(-not $app.HasExited)"

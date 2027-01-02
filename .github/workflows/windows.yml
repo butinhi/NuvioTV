@@ -60,10 +60,11 @@ jobs:
         shell: pwsh
         working-directory: nuvio
         run: |
-          # 0.1.45 in build 9 becomes 0.1.4509: always higher than the build before, so it installs over it.
+          # 0.1.45 in build 9 becomes 1.1.4509: always higher than the build before, so it installs over it.
+          # The project itself turns a leading 0 into 1, and a lower number would make Windows drop Nuvio.exe.
           $version = ((Get-Content composeApp\Configuration\DesktopVersion.properties | Select-String '^VERSION_NAME=').Line -split '=')[1].Trim()
           $n = ($version -split '-')[0].Split('.')
-          $env:NUVIO_PACKAGE_VERSION = "$($n[0]).$($n[1]).$([int]$n[2] * 100 + [int]$env:GITHUB_RUN_NUMBER)"
+          $env:NUVIO_PACKAGE_VERSION = "$([Math]::Max(1, [int]$n[0])).$($n[1]).$([int]$n[2] * 100 + [int]$env:GITHUB_RUN_NUMBER)"
           Write-Host "package version $env:NUVIO_PACKAGE_VERSION"
           & .\gradlew.bat :composeApp:packageReleaseMsi "-Pnuvio.webview2.dir=$env:WEBVIEW2_ROOT" "-Pcompose.desktop.packaging.checkJdkVendor=false" --no-configuration-cache --no-daemon --stacktrace
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -115,8 +116,9 @@ jobs:
           Write-Host "install exit code: $($p.ExitCode)"
           if ($p.ExitCode -notin 0, 3010) { throw 'The new build does not install over the old one' }
           Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object { $_.DisplayName -eq 'Nuvio' } | ForEach-Object { Write-Host "installed: $($_.DisplayVersion)" }
-          $exe = Get-ChildItem "$env:ProgramFiles", "$env:LOCALAPPDATA" -Recurse -Filter Nuvio.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $exe) { throw 'Nuvio.exe not found after installing' }
+          $exe = Get-Item "$env:ProgramFiles\Nuvio\Nuvio.exe" -ErrorAction SilentlyContinue
+          if (-not $exe) { throw 'Nuvio.exe is missing after the update' }
+          Write-Host "exe version: $($exe.VersionInfo.FileVersion)"
           $env:SKIKO_RENDER_API = 'SOFTWARE'
           $app = Start-Process $exe.FullName -PassThru
           Start-Sleep 60
