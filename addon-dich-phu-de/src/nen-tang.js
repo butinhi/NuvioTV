@@ -19,6 +19,19 @@ export const PLATFORMS = {
   prime: { name: 'Prime Video mới', ids: '9' },
 };
 
+// Phim mới theo nước sản xuất, không kể nền tảng. Phim Việt và Thái ít người chấm điểm trên TMDB nên đặt mức thấp.
+const ANIMATION = '16';
+export const COUNTRIES = {
+  'han-quoc': { name: 'Hàn Quốc mới', country: 'KR', votes: [5, 3] },
+  'trung-quoc': { name: 'Trung Quốc mới', country: 'CN', votes: [5, 3] },
+  'nhat-ban': { name: 'Nhật Bản mới', country: 'JP', votes: [5, 2], without: ANIMATION },
+  anime: { name: 'Anime mới', country: 'JP', votes: [3, 5], genre: ANIMATION },
+  'viet-nam': { name: 'Việt Nam mới', country: 'VN', votes: [1, 0] },
+  'thai-lan': { name: 'Thái Lan mới', country: 'TH', votes: [2, 1] },
+};
+// Bỏ tin tức, truyền hình thực tế và tọa đàm phát hằng ngày, kẻo chúng chiếm hết danh sách.
+const NOT_DRAMA = '10763,10764,10767';
+
 const GENRES = {
   28: 'Hành động', 12: 'Phiêu lưu', 16: 'Hoạt hình', 35: 'Hài', 80: 'Tội phạm', 99: 'Tài liệu', 18: 'Chính kịch',
   10751: 'Gia đình', 14: 'Kỳ ảo', 36: 'Lịch sử', 27: 'Kinh dị', 10402: 'Âm nhạc', 9648: 'Bí ẩn', 10749: 'Lãng mạn',
@@ -30,13 +43,13 @@ const GENRES = {
 export function platformManifest() {
   return {
     id: 'vn.butinhi.nentang',
-    version: '1.0.0',
+    version: '1.1.0',
     name: 'Phim Mới Các Nền Tảng',
-    description: 'Phim và loạt phim mới trên Netflix, HBO Max, Apple TV+, Disney+, Prime Video. Dữ liệu: TMDB và JustWatch.',
+    description: 'Phim và loạt phim mới trên Netflix, HBO Max, Apple TV+, Disney+, Prime Video và phim mới châu Á: Hàn Quốc, Trung Quốc, Nhật Bản, Việt Nam, Thái Lan. Dữ liệu: TMDB và JustWatch.',
     resources: ['catalog'],
     types: ['movie', 'series'],
     idPrefixes: ['tt'],
-    catalogs: Object.entries(PLATFORMS).flatMap(([id, { name }]) =>
+    catalogs: Object.entries({ ...PLATFORMS, ...COUNTRIES }).flatMap(([id, { name }]) =>
       ['movie', 'series'].map((type) => ({ type, id, name, pageSize: PAGE_SIZE, extra: [{ name: 'skip' }] }))),
   };
 }
@@ -44,7 +57,9 @@ export function platformManifest() {
 /** Trả về { metas, complete }; complete là false khi còn tên phim đang dịch nền. */
 export async function platformCatalog(type, id, skip, env, ctx) {
   const platform = PLATFORMS[id];
-  if (!platform) return null;
+  const country = COUNTRIES[id];
+  if (!platform && !country) return null;
+  const excluded = country && [country.without, type === 'series' && NOT_DRAMA].filter(Boolean).join(',');
   const page = Math.ceil(Math.max(0, skip) / PAGE_SIZE) + 1;
   const key = `nentang4:${type}:${id}:${page}`;
   const saved = env.PHU_DE ? await env.PHU_DE.get(key) : null;
@@ -55,14 +70,21 @@ export async function platformCatalog(type, id, skip, env, ctx) {
   const day = (offset) => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
   const found = await tmdb(`/discover/${kind}`, env, {
     language: 'vi-VN',
-    watch_region: REGION,
-    with_watch_providers: platform.ids,
-    with_watch_monetization_types: 'flatrate',
+    ...(platform ? {
+      watch_region: REGION,
+      with_watch_providers: platform.ids,
+      with_watch_monetization_types: 'flatrate',
+      // Bỏ các mục gần như không ai biết, vốn chiếm đầu danh sách khi xếp theo ngày.
+      'vote_count.gte': type === 'series' ? '5' : '15',
+    } : {
+      with_origin_country: country.country,
+      'vote_count.gte': String(country.votes[type === 'series' ? 1 : 0]),
+      ...(country.genre && { with_genres: country.genre }),
+      ...(excluded && { without_genres: excluded }),
+    }),
     [`${date}.gte`]: day(-365),
     [`${date}.lte`]: day(0),
     sort_by: `${date}.desc`,
-    // Bỏ các mục gần như không ai biết, vốn chiếm đầu danh sách khi xếp theo ngày.
-    'vote_count.gte': type === 'series' ? '5' : '15',
     include_adult: 'false',
     page: String(page),
   });

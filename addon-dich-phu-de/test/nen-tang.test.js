@@ -22,7 +22,7 @@ function setup({ key = 'abc' } = {}) {
 
 test('danh mục có đủ phim và loạt phim cho từng nền tảng', async () => {
   const { body } = await setup().get('/nen-tang/manifest.json');
-  assert.equal(body.catalogs.length, 12);
+  assert.equal(body.catalogs.length, 24);
   assert.ok(body.catalogs.some((c) => c.id === 'netflix' && c.type === 'series'));
 });
 
@@ -47,4 +47,17 @@ test('chưa có khoá thì trả danh sách trống, nền tảng lạ thì 404'
   const { get } = setup({ key: '' });
   assert.deepEqual((await get('/nen-tang/catalog/movie/apple.json')).body, { metas: [] });
   assert.equal((await get('/nen-tang/catalog/movie/khac.json')).r.status, 404);
+});
+
+test('phim mới theo nước lọc theo nước sản xuất, không theo nền tảng', async () => {
+  const { get, calls } = setup();
+  const { body } = await get('/nen-tang/catalog/movie/viet-nam.json');
+  assert.equal(body.metas.length, 2);
+  const query = calls[0].searchParams;
+  assert.equal(query.get('with_origin_country'), 'VN');
+  assert.equal(query.get('with_watch_providers'), null);
+  assert.equal(query.get('without_genres'), null);
+  await get('/nen-tang/catalog/series/nhat-ban.json');
+  const japan = calls.find((u) => u.searchParams.get('with_origin_country') === 'JP').searchParams;
+  assert.equal(japan.get('without_genres'), '16,10763,10764,10767');
 });
