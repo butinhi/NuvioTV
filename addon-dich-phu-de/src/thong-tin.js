@@ -1,6 +1,6 @@
 // Thông tin phim tiếng Việt: lấy dữ liệu Cinemeta rồi dịch phần giới thiệu, thể loại và tên tập.
 
-import { vietnameseName, aiNames, AI_NAME_WAIT_MS } from './ten-phim.js';
+import { vietnameseName, withoutOriginal, aiNames, AI_NAME_WAIT_MS } from './ten-phim.js';
 
 const CINEMETA = 'https://v3-cinemeta.strem.io';
 // AI có sẵn trên Cloudflare, có hạn mức miễn phí riêng nên không đụng tới lượt Gemini của phụ đề.
@@ -104,7 +104,7 @@ export async function vietnameseMeta(type, id, env, ctx, askGemini, { episodes =
   applyTranslation(meta, saved, story);
   // Đổi tên sau cùng: lời nhắc dịch ở trên cần tên gốc.
   if (vietnamese.name) {
-    meta.name = vietnamese.name;
+    meta.name = withoutOriginal(vietnamese.name, meta.name);
     // Logo tiếng Anh che mất tên Việt; không có logo thì Nuvio hiện tên bằng chữ.
     if (vietnamese.logo) meta.logo = vietnamese.logo;
     else delete meta.logo;

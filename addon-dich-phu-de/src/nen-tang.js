@@ -1,6 +1,6 @@
 // Danh mục phim mới theo nền tảng (Netflix, HBO Max, Apple TV+...). Dữ liệu: TMDB, thông tin nền tảng do JustWatch cung cấp.
 
-import { nameWithAi } from './ten-phim.js';
+import { nameWithAi, withoutOriginal } from './ten-phim.js';
 
 const TMDB = 'https://api.themoviedb.org/3';
 const IMAGE = 'https://image.tmdb.org/t/p';
@@ -46,7 +46,7 @@ export async function platformCatalog(type, id, skip, env, ctx) {
   const platform = PLATFORMS[id];
   if (!platform) return null;
   const page = Math.ceil(Math.max(0, skip) / PAGE_SIZE) + 1;
-  const key = `nentang3:${type}:${id}:${page}`;
+  const key = `nentang4:${type}:${id}:${page}`;
   const saved = env.PHU_DE ? await env.PHU_DE.get(key) : null;
   if (saved) return finish(JSON.parse(saved), env, ctx);
 
@@ -100,7 +100,7 @@ async function toMeta(item, type, kind, env) {
 function readableName(item, english) {
   const name = item.title || item.name;
   const untranslated = name === (item.original_title || item.original_name);
-  if (!untranslated || item.original_language === 'vi') return { name };
+  if (!untranslated || item.original_language === 'vi') return { name: withoutOriginal(name, english.title || english.name) };
   return { name: english.title || english.name || name, untranslated: true };
 }
 

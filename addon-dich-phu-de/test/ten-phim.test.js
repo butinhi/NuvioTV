@@ -1,6 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import zlib from 'node:zlib';
 import worker from '../src/worker.js';
+import { pngBrightness } from '../src/do-sang.js';
+import { withoutOriginal } from '../src/ten-phim.js';
+
+/** Ảnh PNG 4x2 một màu, nửa trên trong suốt. */
+function png(value) {
+  const chunk = (name, data) => {
+    const head = Buffer.alloc(8); head.writeUInt32BE(data.length); head.write(name, 4);
+    return Buffer.concat([head, data, Buffer.alloc(4)]);
+  };
+  const ihdr = Buffer.from([0, 0, 0, 4, 0, 0, 0, 2, 8, 6, 0, 0, 0]);
+  const row = (a) => [0, ...Array(4).fill([value, value, value, a]).flat()];
+  return new Uint8Array(Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr),
+    chunk('IDAT', zlib.deflateSync(Buffer.from([...row(0), ...row(255)]))), chunk('IEND', Buffer.alloc(0))]));
+}
 
 function setup({ films = 2, key = 'abc', broken = false, logo = false, ai = null } = {}) {
   const kv = new Map(); const calls = [];
@@ -11,7 +26,8 @@ function setup({ films = 2, key = 'abc', broken = false, logo = false, ai = null
       if (url.pathname.startsWith('/meta/')) return Response.json({ meta: { id: 'tt1', type: 'movie', name: 'Up', logo: 'goc' } });
       return Response.json({ metas: Array.from({ length: films }, (_, i) => ({ id: `tt${i + 1}`, type: 'movie', name: `Film ${i + 1}`, logo: 'goc' })), hasMore: true });
     }
-    if (url.pathname.endsWith('/images')) return Response.json({ logos: logo ? [{ file_path: '/vi.png' }] : [] });
+    if (url.pathname.endsWith('/images')) return Response.json({ logos: (logo || []).map((file_path) => ({ file_path })) });
+    if (url.hostname === 'image.tmdb.org') return new Response(png(url.pathname.endsWith('den.png') ? 0 : 240));
     if (url.pathname.endsWith('/tt2')) return Response.json({ movie_results: [{ title: '원제', original_title: '원제', original_language: 'ko' }] });
     return Response.json({ movie_results: [{ title: 'Vút Bay', original_title: 'Up', original_language: 'en' }] });
   };
@@ -64,7 +80,7 @@ test('trang chi tiết dùng tên Việt', async () => {
 });
 
 test('có logo tiếng Việt thì dùng logo đó', async () => {
-  const { meta } = (await setup({ logo: true }).get('/phim/meta/movie/tt1.json')).body;
+  const { meta } = (await setup({ logo: ['/den.png', '/vi.png'] }).get('/phim/meta/movie/tt1.json')).body;
   assert.equal(meta.logo, 'https://image.tmdb.org/t/p/w500/vi.png');
 });
 
@@ -117,4 +133,16 @@ test('kho lưu hết hạn mức thì addon vẫn trả phim', async () => {
   assert.equal(meta.meta.name, 'Vút Bay');
   const list = await (await worker.fetch(new Request('https://w.dev/ten-viet/catalog/movie/top.json'), env, ctx)).json();
   assert.equal(list.metas[0].name, 'Vút Bay');
+});
+
+test('logo đen thì hiện tên bằng chữ', async () => {
+  assert.equal(await pngBrightness(png(0)), 0);
+  assert.equal(Math.round(await pngBrightness(png(240))), 240);
+  const { meta } = (await setup({ logo: ['/den.png'] }).get('/phim/meta/movie/tt1.json')).body;
+  assert.deepEqual([meta.name, meta.logo], ['Vút Bay', undefined]);
+});
+
+test('bỏ tên gốc phía sau tên Việt', () => {
+  assert.equal(withoutOriginal('Nhân Quả - Outcome', 'Outcome'), 'Nhân Quả');
+  assert.equal(withoutOriginal('Cuộc Chiến - Phần 2', 'The War'), 'Cuộc Chiến - Phần 2');
 });

@@ -1,5 +1,6 @@
 // Tên phim tiếng Việt chính thức từ TMDB. Phim chưa có tên Việt thì giữ tên cũ.
 import { tmdb } from './nen-tang.js';
+import { pngBrightness } from './do-sang.js';
 import { MODELS, runModel, pause } from './thong-tin.js';
 
 const CINEMETA = 'https://v3-cinemeta.strem.io';
@@ -11,6 +12,9 @@ const NAME_WAIT_MS = 2000;
 export const AI_NAME_WAIT_MS = 3500;
 const AI_HEDGE_MS = 1800;
 const NAMES_PER_CALL = 12;
+// Logo tối hơn mức này (thang 0-255) thì khó đọc trên nền của Nuvio.
+const DARK_LOGO = 70;
+const LOGOS_TO_TRY = 4;
 
 /** Trả về { name, film }; name là '' nếu TMDB chưa có tên Việt. */
 async function findFilm(type, id, env) {
@@ -25,8 +29,28 @@ async function findFilm(type, id, env) {
 
 async function vietnameseLogo(type, film, env) {
   const images = await tmdb(`/${type === 'series' ? 'tv' : 'movie'}/${film.id}/images`, env, { include_image_language: 'vi' });
-  const logo = (images.logos || []).find((l) => /\.png$/i.test(l.file_path || ''));
+  const logos = (images.logos || []).filter((l) => /\.png$/i.test(l.file_path || '')).slice(0, LOGOS_TO_TRY);
+  const bright = await Promise.all(logos.map((l) => isBright(l.file_path)));
+  const logo = logos.find((_, i) => bright[i]);
   return logo ? 'https://image.tmdb.org/t/p/w500' + logo.file_path : '';
+}
+
+/** Không đo được thì coi như tối: hiện tên bằng chữ luôn đọc được. */
+async function isBright(path) {
+  try {
+    const response = await fetch('https://image.tmdb.org/t/p/w92' + path);
+    if (!response.ok) return false;
+    return (await pngBrightness(new Uint8Array(await response.arrayBuffer())) ?? 0) >= DARK_LOGO;
+  } catch {
+    return false;
+  }
+}
+
+/** TMDB hay ghi "Nhân Quả - Outcome": bỏ phần tên gốc phía sau. */
+export function withoutOriginal(name, original) {
+  const tail = String(original || '').trim().toLowerCase();
+  const match = name.match(/^(.*\S)\s+[-–—]\s+(\S.*)$/);
+  return tail && match && match[2].trim().toLowerCase() === tail ? match[1] : name;
 }
 
 /** Trả về { name, logo } cho trang chi tiết. Không bao giờ báo lỗi và không chờ lâu, để phim luôn mở được. */
@@ -34,17 +58,19 @@ export async function vietnameseName(type, id, env, savedRecord) {
   const look = async () => {
     // Tên nằm chung bản ghi với phần giới thiệu để mỗi phim chỉ tốn một lượt ghi.
     const known = (await savedRecord)?.ten;
-    if (known && (known.name || Date.now() < known.until)) return known;
+    // Bản lưu cũ có logo nhưng chưa đo độ sáng thì tra lại.
+    if (known && (known.name ? known.checked || !known.logo : Date.now() < known.until)) return known;
     // Bản ghi riêng của phiên bản cũ.
     const old = known || !env.PHU_DE ? null : await env.PHU_DE.get('ten2:' + id);
     if (old) {
       const result = JSON.parse(old);
       // Chưa có tên chính thức thì chuyển sang bản ghi chung để lưu được tên AI dịch.
-      return result.name ? result : { ...result, until: Date.now() + DAY * 7000, fresh: true };
+      if (result.name && !result.logo) return result;
+      if (!result.name) return { ...result, until: Date.now() + DAY * 7000, fresh: true };
     }
     const { name, film } = await findFilm(type, id, env);
     const result = { name, logo: name ? await vietnameseLogo(type, film, env) : '' };
-    return { ...result, until: Date.now() + DAY * 7000, fresh: true };
+    return { ...result, checked: true, until: Date.now() + DAY * 7000, fresh: true };
   };
   return Promise.race([look().catch(() => ({})), new Promise((resolve) => setTimeout(resolve, NAME_WAIT_MS, {}))]);
 }
@@ -69,7 +95,7 @@ export async function vietnameseCatalog(type, rest, env, ctx) {
   }
   for (const film of films) {
     if (!names[film.id]) continue;
-    film.name = names[film.id];
+    film.name = withoutOriginal(names[film.id], film.name);
     // Logo tiếng Anh che mất tên Việt; không có logo thì Nuvio hiện tên bằng chữ.
     delete film.logo;
   }
