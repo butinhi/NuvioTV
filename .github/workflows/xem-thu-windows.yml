@@ -1,0 +1,33 @@
+name: Xem thu Windows
+on:
+  workflow_dispatch:
+    inputs:
+      old: { required: true, type: string }
+      new: { required: true, type: string }
+permissions:
+  actions: read
+  contents: read
+jobs:
+  look:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OLD: ${{ inputs.old }}
+          NEW: ${{ inputs.new }}
+        run: |
+          $i = 0
+          foreach ($run in $env:OLD, $env:NEW) {
+            $i++
+            $id = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$run/artifacts" --jq '.artifacts[]|select(.name|endswith(\".msi\"))|.id'
+            $m = "$env:RUNNER_TEMP\m$i.msi"
+            cmd /c "gh api repos/$env:GITHUB_REPOSITORY/actions/artifacts/$id/zip > $m"
+            $p = Start-Process msiexec.exe -ArgumentList "/i $m /qn /norestart /l*v $env:RUNNER_TEMP\l$i.log" -Wait -PassThru
+            Write-Host "== $run exit $($p.ExitCode)"
+            foreach ($d in "$env:ProgramFiles\Nuvio", "${env:ProgramFiles(x86)}\Nuvio", "$env:LOCALAPPDATA\Nuvio", "$env:LOCALAPPDATA\Programs\Nuvio") {
+              if (Test-Path $d) { $f = Get-ChildItem $d -Recurse -File; Write-Host "== $d files $($f.Count)"; $f | Where-Object { $_.Name -like '*.exe' -or $_.Name -like 'Nuvio*' } | ForEach-Object { Write-Host "== $($_.FullName) $($_.Length) v$($_.VersionInfo.FileVersion)" } }
+            }
+          }
+          Get-Content "$env:RUNNER_TEMP\l2.log" | Select-String 'Nuvio\.exe|REINSTALLMODE|INSTALLDIR|RemoveExistingProducts|Won.t|Disallowing|MigrateFeature|Feature:|Action start' | Select-Object -First 120 | ForEach-Object { Write-Host "LOG $($_.Line)" }
