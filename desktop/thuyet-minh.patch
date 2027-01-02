@@ -323,38 +323,63 @@ index 0000000..b3b09c1
 +}
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/PlayerNarration.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/PlayerNarration.kt
 new file mode 100644
-index 0000000..00af70c
+index 0000000..b5189d8
 --- /dev/null
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/narration/PlayerNarration.kt
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,77 @@
 +package com.nuvio.app.features.narration
 +
 +import com.nuvio.app.features.player.desktop.NativePlayerController
 +import kotlin.math.abs
 +import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.coroutineScope
 +import kotlinx.coroutines.delay
++import kotlinx.coroutines.flow.Flow
++import kotlinx.coroutines.flow.MutableStateFlow
 +import kotlinx.coroutines.flow.collectLatest
++import kotlinx.coroutines.flow.combine
 +import kotlinx.coroutines.flow.distinctUntilChanged
 +import kotlinx.coroutines.flow.map
++import kotlinx.coroutines.launch
 +import kotlinx.coroutines.withContext
 +
 +private const val POLL_MS = 60L
 +private const val SEEK_MS = 2_500L
++private const val FADE_STEPS = 10
++private const val FADE_STEP_MS = 40L
 +
 +/** Reads each Vietnamese subtitle line aloud while the film plays. Runs until the player closes. */
 +internal suspend fun narrateSubtitles(controller: NativePlayerController) = withContext(Dispatchers.IO) {
 +    NarrationSettings.state.map { it.active }.distinctUntilChanged().collectLatest { active ->
 +        if (!active) return@collectLatest
-+        val voice = WindowsVoice(
-+            onSpeakingChanged = { speaking ->
-+                controller.setNarrationVolume(if (speaking) NarrationSettings.state.value.filmVolume / 100f else 1f)
-+            },
-+        )
++        val started = MutableStateFlow(false)
++        val voice = WindowsVoice(onSpeakingChanged = { speaking -> if (speaking) started.value = true })
 +        try {
-+            follow(controller, voice)
++            coroutineScope {
++                launch { keepFilmVolume(controller, started) }
++                follow(controller, voice)
++            }
 +        } finally {
 +            voice.close()
 +            controller.setNarrationVolume(1f)
++        }
++    }
++}
++
++/**
++ * Keeps the film at one steady level from the first spoken line until narration is switched off.
++ * Lowering it only during each line makes the sound pump up and down.
++ */
++private suspend fun keepFilmVolume(controller: NativePlayerController, started: Flow<Boolean>) {
++    var level = 1f
++    combine(NarrationSettings.state.map { it.filmVolume }, started) { percent, reading ->
++        if (reading) percent / 100f else 1f
++    }.distinctUntilChanged().collectLatest { target ->
++        val from = level
++        for (step in 1..FADE_STEPS) {
++            level = from + (target - from) * step / FADE_STEPS
++            controller.setNarrationVolume(level)
++            delay(FADE_STEP_MS)
 +        }
 +    }
 +}
@@ -585,7 +610,7 @@ index 0e5e5d0..5dd3b9d 100644
          controller.setResizeMode(resizeMode)
      }
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerController.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerController.kt
-index a171ca7..bacf16c 100644
+index a171ca7..66bd6d3 100644
 --- a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerController.kt
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerController.kt
 @@ -124,6 +124,7 @@ internal class NativePlayerController(
@@ -624,7 +649,7 @@ index a171ca7..bacf16c 100644
          log.d { "applied remembered volume level=$level handle=$current" }
      }
  
-+    /** Turns the film down while a line is read aloud. The volume the viewer chose stays as it is. */
++    /** Turns the film down while narration is on. The volume the viewer chose stays as it is. */
 +    @Synchronized
 +    fun setNarrationVolume(factor: Float) {
 +        if (narrationVolume == factor) return
@@ -650,7 +675,7 @@ index a171ca7..bacf16c 100644
          if (current != 0L) {
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.desktop.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.desktop.kt
 new file mode 100644
-index 0000000..eb228b5
+index 0000000..35ceb58
 --- /dev/null
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.desktop.kt
 @@ -0,0 +1,214 @@
@@ -709,14 +734,14 @@ index 0000000..eb228b5
 +        SettingsGroup(isTablet = isTablet) {
 +            SettingsSwitchRow(
 +                title = "Đọc thuyết minh",
-+                description = "Đọc to phụ đề tiếng Việt khi xem phim. Phim phải đang bật phụ đề tiếng Việt.",
++                description = "Đọc to phụ đề tiếng Việt, tiếng phim giữ đều ở mức nhỏ hơn. Phim phải đang bật phụ đề tiếng Việt.",
 +                checked = state.active,
 +                isTablet = isTablet,
 +                onCheckedChange = { on -> if (on && state.pass == null) askForCode(turnOn = true) else NarrationSettings.setEnabled(on) },
 +            )
 +            SettingsGroupDivider(isTablet = isTablet)
 +            SettingsSliderRow(
-+                title = "Tiếng phim khi đang đọc",
++                title = "Tiếng phim khi bật thuyết minh",
 +                value = state.filmVolume,
 +                valueText = { "$it%" },
 +                valueRange = 0..100,
