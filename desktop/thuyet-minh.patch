@@ -10,6 +10,110 @@ index 0000000..6d66190
 +
 +@Composable
 +internal actual fun NarrationSettingsSection(isTablet: Boolean) = Unit
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/AddonSubtitleLoader.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/AddonSubtitleLoader.kt
+index b29df10..fd57834 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/AddonSubtitleLoader.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/AddonSubtitleLoader.kt
+@@ -116,7 +116,7 @@ internal suspend fun loadAddonSubtitles(
+         async {
+             val subtitles = try {
+                 withTimeoutOrNull(10_000L) {
+-                    parseAddonSubtitles(fetchAddonResponseText(request.url), request)
++                    parseAddonSubtitles(fetchSubtitleList(request.url, ::fetchAddonResponseText), request)
+                 }.orEmpty()
+             } catch (error: Exception) {
+                 if (error is CancellationException) throw error
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/TranslatedSubtitles.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/TranslatedSubtitles.kt
+new file mode 100644
+index 0000000..355b4e2
+--- /dev/null
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/TranslatedSubtitles.kt
+@@ -0,0 +1,85 @@
++package com.nuvio.app.features.player
++
++import com.nuvio.app.features.addons.encodeAddonPathSegment
++import kotlinx.coroutines.CancellationException
++import kotlinx.serialization.json.Json
++import kotlinx.serialization.json.JsonObject
++import kotlinx.serialization.json.addJsonObject
++import kotlinx.serialization.json.buildJsonObject
++import kotlinx.serialization.json.contentOrNull
++import kotlinx.serialization.json.jsonArray
++import kotlinx.serialization.json.jsonObject
++import kotlinx.serialization.json.jsonPrimitive
++import kotlinx.serialization.json.put
++import kotlinx.serialization.json.putJsonArray
++
++private const val TRANSLATION_ADDON = "https://nuviotv.18120.workers.dev"
++private const val OPEN_SUBTITLES = "https://opensubtitles-v3.strem.io"
++private val separators = Regex("[^a-z0-9]+")
++
++/**
++ * OpenSubtitles often turns away the translation add-on's shared server address,
++ * so for that add-on this computer fetches the list itself and only sends the file to be translated.
++ */
++internal suspend fun fetchSubtitleList(url: String, fetch: suspend (String) -> String): String {
++    if (!url.startsWith("$TRANSLATION_ADDON/subtitles/")) return fetch(url)
++    val path = url.removePrefix(TRANSLATION_ADDON).substringBefore('?')
++    return try {
++        translatedSubtitleList(fetch(OPEN_SUBTITLES + path), path, url.substringAfter('?', ""))
++    } catch (error: CancellationException) {
++        throw error
++    } catch (_: Exception) {
++        null
++    } ?: fetch(url)
++}
++
++/** Vietnamese subtitles that already exist, then links that translate the best other matches. Null when there are none. */
++internal fun translatedSubtitleList(response: String, path: String, query: String): String? {
++    val found = Json.parseToJsonElement(response).jsonObject["subtitles"]?.jsonArray.orEmpty()
++        .mapNotNull { it as? JsonObject }
++        .filter { it.text("url") != null }
++    // The release named most like the film file usually has the best timing; the sort keeps ties in order.
++    val wanted = tokens(path.substringAfter("filename=", "").substringBefore('&').removeSuffix(".json").replace("%20", " "))
++    val ranked = found.sortedByDescending { item ->
++        tokens("${item.text("subtitleFileName").orEmpty()} ${item.text("movieReleaseName").orEmpty()}").count { it in wanted }
++    }
++    val ready = ranked.filter { it.text("lang") == "vie" }.take(5)
++    val sources = ranked.filter { it.text("lang") == "eng" }.ifEmpty { ranked.filter { it.text("lang") != "vie" } }.take(3)
++    val pass = query.split('&').firstOrNull { it.startsWith("khoa=") && it.length > "khoa=".length }
++    if (ready.isEmpty() && (sources.isEmpty() || pass == null)) return null
++    return buildJsonObject {
++        putJsonArray("subtitles") {
++            ready.forEach { item ->
++                addJsonObject {
++                    put("id", "vi-${item.text("id")}")
++                    put("url", item.text("url"))
++                    put("lang", "vie")
++                    put("label", "Có sẵn · ${item.releaseName()}")
++                }
++            }
++            if (pass != null) {
++                sources.forEach { item ->
++                    val name = item.releaseName()
++                    addJsonObject {
++                        put("id", "ai-${item.text("id")}")
++                        put(
++                            "url",
++                            "$TRANSLATION_ADDON/dich.srt?u=${item.text("url").orEmpty().encodeAddonPathSegment()}" +
++                                "&n=${name.encodeAddonPathSegment()}&$pass",
++                        )
++                        put("lang", "vie")
++                        put("label", "AI dịch · $name")
++                    }
++                }
++            }
++        }
++    }.toString()
++}
++
++private fun JsonObject.text(name: String): String? =
++    runCatching { this[name]?.jsonPrimitive?.contentOrNull }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
++
++private fun JsonObject.releaseName(): String =
++    (text("movieReleaseName") ?: text("subtitleFileName") ?: text("id")).orEmpty().take(80)
++
++private fun tokens(text: String): Set<String> = text.lowercase().split(separators).filter { it.length > 1 }.toSet()
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.kt
 new file mode 100644
 index 0000000..e117683
@@ -546,10 +650,10 @@ index a171ca7..bacf16c 100644
          if (current != 0L) {
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.desktop.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.desktop.kt
 new file mode 100644
-index 0000000..716f48f
+index 0000000..eb228b5
 --- /dev/null
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.desktop.kt
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,214 @@
 +package com.nuvio.app.features.settings
 +
 +import androidx.compose.foundation.layout.fillMaxWidth
@@ -579,6 +683,7 @@ index 0000000..716f48f
 +import kotlinx.coroutines.launch
 +
 +private const val CINEMETA = "https://v3-cinemeta.strem.io/manifest.json"
++private const val OPEN_SUBTITLES = "https://opensubtitles-v3.strem.io/manifest.json"
 +private const val SAMPLE = "Xin chào! Đây là giọng đọc thuyết minh của bạn."
 +
 +// This build is made for Vietnamese viewers, so these few lines are not translated.
@@ -702,8 +807,8 @@ index 0000000..716f48f
 +    AddonRepository.uiState.value.addons.map { it.manifestUrl }
 +        .filter { isOurs(it) && !it.endsWith("?khoa=$pass") }
 +        .forEach(AddonRepository::removeAddon)
-+    // Cinemeta brings search and the general film lists, which this app does not have on its own.
-+    val urls = listOf("/phim", "", "/nen-tang").map { "$server$it/manifest.json?khoa=$pass" } + CINEMETA
++    // Cinemeta brings search and the general film lists, OpenSubtitles the subtitles in other languages.
++    val urls = listOf("/phim", "", "/nen-tang").map { "$server$it/manifest.json?khoa=$pass" } + CINEMETA + OPEN_SUBTITLES
 +    for (url in urls) {
 +        if (AddonRepository.uiState.value.addons.any { it.manifestUrl == url }) continue
 +        val result = AddonRepository.addAddon(url)
@@ -711,7 +816,7 @@ index 0000000..716f48f
 +    }
 +    val index = AddonRepository.uiState.value.addons.indexOfFirst { it.manifestUrl.startsWith("$server/phim/") }
 +    if (index > 0) AddonRepository.moveAddon(index, 0)
-+    return "Đã cài xong các addon tiếng Việt và Cinemeta."
++    return "Đã cài xong các addon tiếng Việt, Cinemeta và OpenSubtitles."
 +}
 +
 +@Composable
@@ -935,6 +1040,63 @@ index 0000000..51fa6d4
 +        } finally {
 +            voice.close()
 +        }
++    }
++}
+diff --git a/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/narration/TranslatedSubtitlesTest.kt b/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/narration/TranslatedSubtitlesTest.kt
+new file mode 100644
+index 0000000..3bece41
+--- /dev/null
++++ b/composeApp/src/desktopTest/kotlin/com/nuvio/app/features/narration/TranslatedSubtitlesTest.kt
+@@ -0,0 +1,51 @@
++package com.nuvio.app.features.narration
++
++import com.nuvio.app.features.player.fetchSubtitleList
++import kotlin.test.Test
++import kotlin.test.assertEquals
++import kotlin.test.assertTrue
++import kotlinx.coroutines.runBlocking
++import kotlinx.serialization.json.Json
++import kotlinx.serialization.json.jsonArray
++import kotlinx.serialization.json.jsonObject
++import kotlinx.serialization.json.jsonPrimitive
++
++class TranslatedSubtitlesTest {
++    private val ours = "https://nuviotv.18120.workers.dev/subtitles/movie/tt1/filename=Film.2026.WEB.x264.mkv.json?khoa=abc"
++    private val open = "https://opensubtitles-v3.strem.io/subtitles/movie/tt1/filename=Film.2026.WEB.x264.mkv.json"
++
++    private fun list(url: String, answers: Map<String, String>) = runBlocking {
++        val asked = mutableListOf<String>()
++        val text = fetchSubtitleList(url) { asked += it; answers[it] ?: error("429") }
++        asked to Json.parseToJsonElement(text).jsonObject.getValue("subtitles").jsonArray.map { item ->
++            item.jsonObject.mapValues { it.value.jsonPrimitive.content }
++        }
++    }
++
++    @Test
++    fun listsFromThisComputerAndLinksToTheTranslation() {
++        val (asked, found) = list(ours, mapOf(open to """{"subtitles":[
++            {"id":1,"url":"https://s/1","lang":"eng","movieReleaseName":"Film 2026 BluRay"},
++            {"id":2,"url":"https://s/2?a=b","lang":"eng","movieReleaseName":"Film 2026 WEB x264"},
++            {"id":3,"url":"https://s/3","lang":"vie"}]}"""))
++        assertEquals(listOf(open), asked)
++        assertEquals(listOf("vi-3", "ai-2", "ai-1"), found.map { it["id"] })
++        assertEquals(
++            "https://nuviotv.18120.workers.dev/dich.srt?u=https%3A%2F%2Fs%2F2%3Fa%3Db&n=Film%202026%20WEB%20x264&khoa=abc",
++            found[1]["url"],
++        )
++        assertTrue(found.all { it["lang"] == "vie" })
++    }
++
++    @Test
++    fun asksTheAddonWhenTheListFails() {
++        val (asked, found) = list(ours, mapOf(ours to """{"subtitles":[{"id":"vi-9","url":"https://s/9","lang":"vie"}]}"""))
++        assertEquals(listOf(open, ours), asked)
++        assertEquals("vi-9", found.single()["id"])
++    }
++
++    @Test
++    fun leavesOtherAddonsAlone() {
++        assertEquals(listOf(open), list(open, mapOf(open to """{"subtitles":[]}""")).first)
 +    }
 +}
 diff --git a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.ios.kt b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/settings/NarrationSettingsSection.ios.kt
