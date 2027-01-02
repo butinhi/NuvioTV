@@ -13,7 +13,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   let id = '';
   let sound = '';
   try {
-    const wanted = JSON.parse(line);
+    const wanted = JSON.parse(line.replace(/^\uFEFF/, ''));
     id = wanted.id;
     const { samples } = await tts.speak(wanted.text, { voice, speed: Math.min(2, Math.max(0.5, wanted.speed)) });
     const out = Buffer.alloc(samples.length * 2);
