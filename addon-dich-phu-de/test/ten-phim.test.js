@@ -171,3 +171,10 @@ test('Cinemeta chưa có nội dung thì lấy của TMDB', async () => {
   await view();
   assert.ok(asked.some((p) => p.includes(plot)));
 });
+
+test('bản dịch lẫn chữ nước khác thì bỏ, dùng mô hình kế', async () => {
+  globalThis.fetch = async () => Response.json({ meta: { id: 'tt1', type: 'movie', name: 'X', description: 'A bigger plot.' } });
+  const env = { AI: { run: async (model) => ({ response: model.includes('gemma-4') ? 'Một âmδu lớn hơn.' : 'Một âm mưu lớn hơn.' }) } };
+  const r = await worker.fetch(new Request('https://w.dev/phim/meta/movie/tt1.json'), env, { waitUntil() {} });
+  assert.equal((await r.json()).meta.description, 'Một âm mưu lớn hơn.');
+});

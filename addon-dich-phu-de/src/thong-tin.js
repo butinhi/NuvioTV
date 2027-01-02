@@ -70,7 +70,7 @@ export async function vietnameseMeta(type, id, env, ctx, askGemini, { episodes =
       }
     }
   }
-  const needsStory = story && saved.source !== story;
+  const needsStory = story && (saved.source !== story || hasStrayLetters(saved.description, story));
   const waiting = (meta.videos || [])
     .filter((v) => v.id && (v.name || v.overview || v.description) && !saved.episodes[v.id])
     // Mùa chính trước, tập đặc biệt (mùa 0) sau cùng.
@@ -243,6 +243,12 @@ async function ask(prompt, models, env, askGemini) {
   throw new Error(`${reason}; Gemini: ${problem.text || 'không dịch'}`);
 }
 
+/** AI thỉnh thoảng chèn chữ Hy Lạp, Nga, Trung, Hàn, Thái vào giữa câu tiếng Việt ("âmδu"). */
+function hasStrayLetters(text, source) {
+  const stray = /[\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Arabic}]/u;
+  return stray.test(text || '') && !stray.test(source);
+}
+
 async function askModel(env, model, prompt) {
   if (!env.AI) throw new Error('chưa gắn AI của Cloudflare');
   let text;
@@ -252,6 +258,7 @@ async function askModel(env, model, prompt) {
     throw new Error(`${model}: ${error.message || error}`);
   }
   if (!VIETNAMESE.test(text)) throw new Error(`${model} không trả về tiếng Việt`);
+  if (hasStrayLetters(text, prompt)) throw new Error(`${model} lẫn chữ nước khác`);
   return text;
 }
 
