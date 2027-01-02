@@ -1,6 +1,6 @@
 // Thông tin phim tiếng Việt: lấy dữ liệu Cinemeta rồi dịch phần giới thiệu, thể loại và tên tập.
 
-import { vietnameseName, withoutOriginal, aiNames, AI_NAME_WAIT_MS } from './ten-phim.js';
+import { vietnameseName, withoutOriginal, tmdbStory, aiNames, AI_NAME_WAIT_MS } from './ten-phim.js';
 
 const CINEMETA = 'https://v3-cinemeta.strem.io';
 // AI có sẵn trên Cloudflare, có hạn mức miễn phí riêng nên không đụng tới lượt Gemini của phụ đề.
@@ -9,6 +9,7 @@ export const MODELS = ['@cf/google/gemma-4-26b-a4b-it', '@cf/aisingapore/gemma-s
 const STORY_WAIT_MS = 4500;
 // Mô hình chính thường mất 1-2 giây nhưng có lúc hơn 10 giây: quá mốc này thì gọi thêm mô hình kế.
 const HEDGE_MS = 1800;
+const TMDB_STORY_WAIT_MS = 1500;
 const EPISODES_PER_CALL = 15;
 const EPISODES_PER_VIEW = 60;
 const DAY = 86400;
@@ -50,7 +51,25 @@ export async function vietnameseMeta(type, id, env, ctx, askGemini, { episodes =
 
   const saved = savedText ? JSON.parse(savedText) : {};
   saved.episodes ||= {};
-  const story = (meta.description || '').trim();
+  let story = (meta.description || '').trim();
+  let foundStory = false;
+  if (isPlaceholder(story)) {
+    // Giữ kết quả 3 ngày: phim sắp chiếu thường được bổ sung nội dung sau.
+    if (!saved.tmdb || Date.now() > saved.tmdb.until) {
+      const looked = await Promise.race([tmdbStory(type, id, env).catch(() => null), new Promise((resolve) => setTimeout(resolve, TMDB_STORY_WAIT_MS, null))]);
+      if (looked) {
+        saved.tmdb = { ...looked, until: Date.now() + DAY * 3000 };
+        foundStory = true;
+      }
+    }
+    if (saved.tmdb?.text) {
+      story = meta.description = saved.tmdb.text;
+      if (saved.tmdb.vietnamese) {
+        saved.source = story;
+        saved.description = story;
+      }
+    }
+  }
   const needsStory = story && saved.source !== story;
   const waiting = (meta.videos || [])
     .filter((v) => v.id && (v.name || v.overview || v.description) && !saved.episodes[v.id])
@@ -88,12 +107,12 @@ export async function vietnameseMeta(type, id, env, ctx, askGemini, { episodes =
   const jobs = [storyJob, polish, nameJob];
   const batch = episodes ? waiting.slice(0, EPISODES_PER_VIEW) : [];
   for (let i = 0; i < batch.length; i += EPISODES_PER_CALL) jobs.push(episodeJob(meta, batch.slice(i, i + EPISODES_PER_CALL), saved, env, askGemini));
-  if (needsStory || batch.length || fresh) {
+  if (needsStory || batch.length || fresh || foundStory) {
     ctx.waitUntil(Promise.allSettled(jobs).then(async (results) => {
       for (const r of results) if (r.status === 'rejected') console.warn(id, String(r.reason));
       // Ghi một lần khi mọi việc xong: gói miễn phí chỉ có 1.000 lượt ghi mỗi ngày.
       const text = JSON.stringify(saved);
-      const empty = !saved.description && !saved.ten && !Object.keys(saved.episodes).length;
+      const empty = !saved.description && !saved.ten && !saved.tmdb && !Object.keys(saved.episodes).length;
       if (env.PHU_DE && text !== savedText && !empty) await env.PHU_DE.put(key, text, { expirationTtl: DAY * 180 });
     }));
   }
@@ -110,6 +129,14 @@ export async function vietnameseMeta(type, id, env, ctx, askGemini, { episodes =
     else delete meta.logo;
   }
   return { meta, translated: !story || saved.source === story, complete: named && (!story || saved.source === story) && !waiting.length };
+}
+
+/** Cinemeta hay để câu giữ chỗ như "Plot kept under wraps" khi phim chưa có nội dung. */
+function isPlaceholder(story) {
+  if (!story) return true;
+  return story.length < 160 && (/under wraps|^(n\/a|tb[ad]|coming soon|add a plot)\b/i.test(story)
+    || /^(the )?(official |full )?(plot|story|storyline|details|synopsis|description|overview|summary)( (details|summary|synopsis|description))?,? (is |are |has |have )?(currently |still |yet )*(not\b|unknown|unavailable|undisclosed|tb[ad]\b|to be (announced|revealed|determined)|(being )?kept)/i.test(story)
+    || /^no (plot|synopsis|description|overview|summary)\b/i.test(story));
 }
 
 function applyTranslation(meta, saved, story) {

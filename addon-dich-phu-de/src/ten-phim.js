@@ -75,6 +75,16 @@ export async function vietnameseName(type, id, env, savedRecord) {
   return Promise.race([look().catch(() => ({})), new Promise((resolve) => setTimeout(resolve, NAME_WAIT_MS, {}))]);
 }
 
+/** Phần giới thiệu trên TMDB cho phim mà Cinemeta chưa có nội dung: { text, vietnamese }, text là '' nếu TMDB cũng chưa có. */
+export async function tmdbStory(type, id, env) {
+  const { film } = await findFilm(type, id, env);
+  if (!film) return { text: '' };
+  const overview = (film.overview || '').trim();
+  if (overview) return { text: overview, vietnamese: true };
+  const english = await tmdb(`/${type === 'series' ? 'tv' : 'movie'}/${film.id}`, env, { language: 'en-US' });
+  return { text: (english.overview || '').trim() };
+}
+
 /** Danh sách của Cinemeta với tên tiếng Việt. Trả về { body, complete }, hoặc null nếu Cinemeta lỗi. */
 export async function vietnameseCatalog(type, rest, env, ctx) {
   const response = await fetch(`${CINEMETA}/catalog/${type}/${rest}.json`);

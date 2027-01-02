@@ -146,3 +146,28 @@ test('bỏ tên gốc phía sau tên Việt', () => {
   assert.equal(withoutOriginal('Nhân Quả - Outcome', 'Outcome'), 'Nhân Quả');
   assert.equal(withoutOriginal('Cuộc Chiến - Phần 2', 'The War'), 'Cuộc Chiến - Phần 2');
 });
+
+test('Cinemeta chưa có nội dung thì lấy của TMDB', async () => {
+  let overview = 'Cậu bé phù thủy.';
+  let plot = 'Plot kept under wraps.';
+  const asked = [];
+  globalThis.fetch = async (input) => {
+    const url = new URL(input);
+    if (url.pathname.startsWith('/meta/')) return Response.json({ meta: { id: 'tt1', type: 'series', name: 'HP', description: plot } });
+    if (url.pathname === '/3/tv/7') return Response.json({ overview: 'A wizard boy.' });
+    return Response.json({ tv_results: [{ id: 7, name: 'HP', original_name: 'HP', original_language: 'en', overview }] });
+  };
+  const view = async () => {
+    const env = { TMDB_API_KEY: 'k', AI: { run: async (m, { messages }) => { asked.push(messages[0].content); return { response: 'Một cậu bé phù thủy nhỏ.' }; } } };
+    const r = await worker.fetch(new Request('https://w.dev/phim/meta/series/tt1.json'), env, { waitUntil() {} });
+    return (await r.json()).meta.description;
+  };
+  assert.equal(await view(), 'Cậu bé phù thủy.');
+  overview = '';
+  assert.equal(await view(), 'Một cậu bé phù thủy nhỏ.');
+  assert.ok(asked.some((p) => p.includes('A wizard boy.')));
+  plot = 'The story of a girl who is known by everyone in town and runs away.';
+  asked.length = 0;
+  await view();
+  assert.ok(asked.some((p) => p.includes(plot)));
+});
