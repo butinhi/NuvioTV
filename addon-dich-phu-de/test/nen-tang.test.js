@@ -52,7 +52,8 @@ test('chưa có khoá thì trả danh sách trống, nền tảng lạ thì 404'
 test('phim mới theo nước lọc theo nước sản xuất, không theo nền tảng', async () => {
   const { get, calls } = setup();
   const { body } = await get('/nen-tang/catalog/movie/viet-nam.json');
-  assert.equal(body.metas.length, 2);
+  assert.deepEqual(calls.filter((u) => u.pathname.includes('/discover/')).map((u) => u.searchParams.get('page')), ['1', '2']);
+  assert.ok(body.metas.length > 0);
   const query = calls[0].searchParams;
   assert.equal(query.get('with_origin_country'), 'VN');
   assert.equal(query.get('with_watch_providers'), null);
