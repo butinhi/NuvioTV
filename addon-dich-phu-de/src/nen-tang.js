@@ -27,7 +27,7 @@ export const COUNTRIES = {
   'trung-quoc': { name: 'Trung Quốc mới', country: 'CN', votes: [5, 3] },
   'nhat-ban': { name: 'Nhật Bản mới', country: 'JP', votes: [5, 2], without: ANIMATION },
   anime: { name: 'Anime mới', country: 'JP', votes: [3, 5], genre: ANIMATION },
-  'viet-nam': { name: 'Việt Nam mới', country: 'VN', votes: [1, 0], days: 1095, pages: 2 },
+  'viet-nam': { name: 'Việt Nam mới', country: 'VN', votes: [1, 1], days: 1095, pages: 2 },
   'thai-lan': { name: 'Thái Lan mới', country: 'TH', votes: [2, 1] },
 };
 // Bỏ tin tức, truyền hình thực tế và tọa đàm phát hằng ngày, kẻo chúng chiếm hết danh sách.
@@ -62,7 +62,7 @@ export async function platformCatalog(type, id, skip, env, ctx) {
   if (!platform && !country) return null;
   const excluded = country && [country.without, type === 'series' && NOT_DRAMA].filter(Boolean).join(',');
   const page = Math.ceil(Math.max(0, skip) / PAGE_SIZE) + 1;
-  const key = `nentang6:${type}:${id}:${page}`;
+  const key = `nentang7:${type}:${id}:${page}`;
   const saved = env.PHU_DE ? await env.PHU_DE.get(key) : null;
   if (saved) return finish(JSON.parse(saved), env, ctx);
 
