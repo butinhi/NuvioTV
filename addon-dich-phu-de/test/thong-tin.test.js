@@ -41,7 +41,7 @@ test('dịch giới thiệu, thể loại; lần sau dùng bản đã lưu', asy
   assert.equal(body.meta.name, 'Show');
   assert.equal(body.meta.country, 'Mỹ, Pháp');
   assert.equal(body.meta.awards, 'Đề cử 7 giải Oscar. 21 chiến thắng và 43 đề cử tổng cộng');
-  assert.equal(response.headers.get('cache-control'), 'max-age=86400');
+  assert.equal(response.headers.get('cache-control'), 'max-age=3600');
   await get('/phim/meta/series/tt1.json');
   assert.equal(calls.length, 1);
 });

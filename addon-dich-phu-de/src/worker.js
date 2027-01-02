@@ -43,7 +43,7 @@ export default {
         const result = await vietnameseMeta(film[1], film[2], env, ctx, askGemini);
         if (!result) return json({ meta: null }, 404);
         // Chưa dịch đủ thì cho app hỏi lại sớm.
-        return json({ meta: result.meta }, 200, { 'cache-control': `max-age=${result.complete ? 86400 : 60}` });
+        return json({ meta: result.meta }, 200, { 'cache-control': `max-age=${result.complete ? 3600 : 60}` });
       }
       // App lấy danh sách Cinemeta qua đây để có tên phim tiếng Việt.
       const named = url.pathname.match(/^\/ten-viet\/catalog\/(movie|series)\/([^?]+)\.json$/);
