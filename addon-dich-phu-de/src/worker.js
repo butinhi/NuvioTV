@@ -12,6 +12,8 @@ const UPSTREAM = 'https://opensubtitles-v3.strem.io';
 const MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.8-flash'];
 // Nuvio ngắt tải phụ đề sau 25 giây, nên phải trả lời trước mốc này.
 const REPLY_DEADLINE_MS = 19000;
+// TV giữ danh sách phim 4 giờ, nên mở lại app là hiện ngay.
+const LIST_AGE = 4 * 3600;
 const MAX_PARALLEL = 10;
 const MIN_CHUNK = 60;
 const KEEP_SECONDS = 60 * 60 * 24 * 90;
@@ -21,11 +23,11 @@ const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers
 export default {
   parseSrt, // dùng trong bài kiểm tra
   async scheduled(event, rawEnv, ctx) {
-    const env = withSafeStore(rawEnv);
+    const env = withGemini(withSafeStore(rawEnv));
     await Promise.allSettled([translatePopular(env, ctx), warmNames(env, ctx)]);
   },
   async fetch(request, rawEnv, ctx) {
-    const env = withSafeStore(rawEnv);
+    const env = withGemini(withSafeStore(rawEnv));
     if (request.method === 'OPTIONS') return new Response(null, { headers: CORS });
     const url = new URL(request.url);
     let path = url.pathname;
@@ -63,7 +65,7 @@ export default {
         if (!allowed) return original(`/catalog/${named[1]}/${named[2]}.json`);
         const result = await vietnameseCatalog(named[1], named[2], env, ctx);
         if (!result) return json({ metas: [] }, 502);
-        return json(result.body, 200, { 'cache-control': `max-age=${result.complete ? 3600 : 60}` });
+        return json(result.body, 200, { 'cache-control': `max-age=${result.complete ? LIST_AGE : 60}` });
       }
       if (path === '/nen-tang/manifest.json') return json(platformManifest());
       const list = path.match(/^\/nen-tang\/catalog\/(movie|series)\/([a-z-]+)(?:\/([^/]+))?\.json$/);
@@ -75,7 +77,7 @@ export default {
           return { metas: [] };
         });
         if (!result) return json({ metas: [] }, 404);
-        return json({ metas: result.metas }, 200, { 'cache-control': `max-age=${result.metas.length && result.complete ? 3600 : 60}` });
+        return json({ metas: result.metas }, 200, { 'cache-control': `max-age=${!result.metas.length || !result.complete ? 60 : result.stale ? 600 : LIST_AGE}` });
       }
       const match = path.match(/^\/subtitles\/(movie|series)\/([^/]+?)(?:\/([^/]+))?\.json$/);
       if (match) return json({ subtitles: await listSubtitles(match, base, allowed, url.searchParams.get('khoa') || request.headers.get('x-khoa')) });
@@ -94,6 +96,9 @@ async function warmNames(env, ctx) {
   for (const type of ['movie', 'series']) for (const id of ['top', 'imdbRating']) lists.push(() => vietnameseCatalog(type, id, env, ctx));
   await lists[Math.floor(Date.now() / 600000) % lists.length]();
 }
+
+/** Cho phần dịch tên phim mượn Gemini khi AI của Cloudflare hết lượt. */
+const withGemini = (env) => ({ ...env, askGemini: (text) => askGemini(text, env, { text: '' }) });
 
 /** Hết hạn mức lưu trữ trong ngày thì coi như chưa có bản lưu, addon vẫn chạy và dịch lại khi cần. */
 function withSafeStore(env) {

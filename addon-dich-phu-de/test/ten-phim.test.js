@@ -43,7 +43,7 @@ test('danh sách có tên Việt, phim chưa có tên Việt giữ tên cũ, l�
   assert.deepEqual(body.metas.map((m) => m.logo), [undefined, 'goc']);
   assert.equal(body.hasMore, true);
   assert.equal(calls[0], '/catalog/movie/top/skip=50.json');
-  assert.equal(r.headers.get('cache-control'), 'max-age=3600');
+  assert.equal(r.headers.get('cache-control'), 'max-age=14400');
   const before = calls.length;
   assert.equal((await get('/ten-viet/catalog/movie/top/skip=50.json')).body.metas[0].name, 'Vút Bay');
   assert.equal(calls.length, before + 1);
@@ -55,7 +55,7 @@ test('danh sách dài tra tên dần, không vượt hạn mức Cloudflare', as
   assert.ok(calls.length <= 50);
   const second = await get('/ten-viet/catalog/movie/top.json');
   assert.equal(second.body.metas[59].name, 'Vút Bay');
-  assert.equal(second.r.headers.get('cache-control'), 'max-age=3600');
+  assert.equal(second.r.headers.get('cache-control'), 'max-age=14400');
 });
 
 test('tìm kiếm không lưu; từ khoá có dấu giữ nguyên', async () => {
@@ -90,7 +90,7 @@ test('phim chưa có tên Việt được AI dịch tên, bỏ logo cũ, chỉ d
   const { get } = setup({ ai });
   const { body, r } = await get('/ten-viet/catalog/movie/top.json');
   assert.deepEqual(body.metas.map((m) => [m.name, m.logo]), [['Vút Bay', undefined], ['Phim Hai', undefined]]);
-  assert.equal(r.headers.get('cache-control'), 'max-age=3600');
+  assert.equal(r.headers.get('cache-control'), 'max-age=14400');
   await get('/ten-viet/catalog/movie/top.json');
   assert.equal(asked, 1);
 });

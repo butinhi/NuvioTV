@@ -62,3 +62,26 @@ test('phim mới theo nước lọc theo nước sản xuất, không theo nền
   const japan = calls.find((u) => u.searchParams.get('with_origin_country') === 'JP').searchParams;
   assert.equal(japan.get('without_genres'), '16,10763,10764,10767');
 });
+
+test('bản lưu quá 12 giờ vẫn trả ngay, làm mới phía sau', async () => {
+  const jobs = []; const kv = new Map();
+  kv.set('nentang8:movie:netflix:1', JSON.stringify({ at: Date.now() - 13 * 3600000, metas: [{ id: 'tt9', type: 'movie', name: 'Cũ' }] }));
+  const { calls } = setup();
+  const env = { TMDB_API_KEY: 'k', PHU_DE: { get: async (k) => kv.get(k) ?? null, put: async (k, v) => void kv.set(k, v) } };
+  const r = await worker.fetch(new Request('https://w.dev/nen-tang/catalog/movie/netflix.json'), env, { waitUntil: (p) => jobs.push(p) });
+  assert.deepEqual((await r.json()).metas.map((m) => m.name), ['Cũ']);
+  assert.equal(r.headers.get('cache-control'), 'max-age=600');
+  await Promise.all(jobs);
+  assert.ok(calls.length > 0);
+  assert.equal(JSON.parse(kv.get('nentang8:movie:netflix:1')).metas[0].name, 'Phim A');
+});
+
+test('Cloudflare hết lượt AI thì Gemini dịch tên phim', async () => {
+  const jobs = []; const kv = new Map();
+  kv.set('nentang8:movie:netflix:1', JSON.stringify({ at: Date.now(), metas: [{ id: 'tt9', type: 'movie', name: 'Hide and Seek', untranslated: true }] }));
+  globalThis.fetch = async () => Response.json({ candidates: [{ content: { parts: [{ text: '0|Trốn Tìm' }] } }] });
+  const env = { GEMINI_API_KEY: 'k', AI: { run: async () => { throw new Error('4006'); } }, PHU_DE: { get: async (k) => kv.get(k) ?? null, put: async (k, v) => void kv.set(k, v) } };
+  await worker.fetch(new Request('https://w.dev/nen-tang/catalog/movie/netflix.json'), env, { waitUntil: (p) => jobs.push(p) });
+  await Promise.all(jobs);
+  assert.equal(kv.get('aiten1:tt9'), 'Trốn Tìm');
+});

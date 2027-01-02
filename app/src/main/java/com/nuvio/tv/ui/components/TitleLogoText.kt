@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.components
 
+import android.content.Context
 import androidx.annotation.FontRes
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -18,6 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
+import androidx.core.content.res.ResourcesCompat
 import com.nuvio.tv.R
 import java.text.Normalizer
 import java.util.Locale
@@ -38,7 +40,7 @@ internal fun usableTitleLogo(logo: String?, title: String?): String? {
 
 /** One look for a film name. [scale] evens out the different letter widths of the fonts. */
 private class TitleLogoStyle(
-    @FontRes font: Int,
+    @FontRes val font: Int,
     val scale: Float,
     val lineHeight: Float,
     val top: Color,
@@ -77,6 +79,11 @@ private val TitleLogoStyles by lazy {
             uppercase = false, glow = true
         )
     )
+}
+
+/** Reads the fonts ahead of time, so the first film names do not make scrolling stutter. Call off the main thread. */
+internal fun preloadTitleFonts(context: Context) {
+    TitleLogoStyles.forEach { runCatching { ResourcesCompat.getFont(context, it.font) } }
 }
 
 private const val DEPTH = 0.06f

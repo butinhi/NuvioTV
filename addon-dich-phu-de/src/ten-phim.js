@@ -10,6 +10,8 @@ const LOOKUPS_PER_VIEW = 40;
 const NAME_WAIT_MS = 2000;
 // Thời gian chờ AI dịch tên; quá thì hiện tên cũ trước, lần tải sau sẽ có.
 export const AI_NAME_WAIT_MS = 3500;
+// Trang chủ có nhiều hàng nên chờ ít hơn; tên dịch xong muộn sẽ có ở lần mở sau.
+const LIST_NAME_WAIT_MS = 1200;
 const AI_HEDGE_MS = 1800;
 const NAMES_PER_CALL = 12;
 // Logo tối hơn mức này (thang 0-255) thì khó đọc trên nền của Nuvio.
@@ -128,7 +130,7 @@ export async function nameWithAi(films, env, ctx) {
     done = films.every((m) => m.id in names);
   }).catch((error) => console.warn(String(error)));
   ctx.waitUntil(job);
-  await Promise.race([job, new Promise((resolve) => setTimeout(resolve, AI_NAME_WAIT_MS))]);
+  await Promise.race([job, new Promise((resolve) => setTimeout(resolve, LIST_NAME_WAIT_MS))]);
   return done;
 }
 
@@ -162,15 +164,18 @@ export async function aiNames(films, env, { save = true, kept } = {}) {
 
 async function translateGroup(group, env) {
   const prompt = namePrompt(group);
-  const run = async (model) => {
-    const names = readNames(await runModel(env, model, prompt), group);
+  const run = (model) => check(model, () => runModel(env, model, prompt));
+  const check = async (model, answer) => {
+    const names = readNames(await answer(), group);
     const kept = Object.values(names).filter((name) => !name).length;
     if (group.length > 2 && kept > group.length / 2) throw new Error(model + ' chép lại tên gốc');
     if (!Object.keys(names).length) throw new Error(model + ' không dịch được tên');
     return names;
   };
   const best = run(MODELS[0]);
-  return Promise.any([best, pause(AI_HEDGE_MS, best).then(() => run(MODELS[1])).catch(() => run(MODELS[2]))]);
+  return Promise.any([best, pause(AI_HEDGE_MS, best).then(() => run(MODELS[1])).catch(() => run(MODELS[2]))])
+    // Cloudflare hết lượt miễn phí trong ngày thì nhờ Gemini.
+    .catch(() => env.askGemini ? check('Gemini', async () => (await env.askGemini(prompt)) || '') : Promise.reject(new Error('hết lượt AI dịch tên')));
 }
 
 function namePrompt(group) {

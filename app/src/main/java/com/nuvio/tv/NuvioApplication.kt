@@ -119,6 +119,7 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
         MemoryBudget.init(this)
         super.onCreate()
         com.nuvio.tv.core.unlock.VietnamesePass.init(this, appStartupScope)
+        appStartupScope.launch { com.nuvio.tv.ui.components.preloadTitleFonts(this@NuvioApplication) }
         registerActivityLifecycleCallbacks(com.nuvio.tv.core.usenet.UsenetAppLifecycle())
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {

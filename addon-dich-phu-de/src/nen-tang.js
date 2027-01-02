@@ -7,7 +7,9 @@ const IMAGE = 'https://image.tmdb.org/t/p';
 // Danh sách ở Mỹ đầy đủ nhất; nhiều nền tảng chưa có dữ liệu cho Việt Nam.
 const REGION = 'US';
 const PAGE_SIZE = 20;
-const KEEP_SECONDS = 12 * 3600;
+// Quá 12 giờ thì vẫn trả bản cũ ngay rồi làm mới phía sau, để TV không phải chờ.
+const FRESH_MS = 12 * 3600 * 1000;
+const KEEP_SECONDS = 7 * 24 * 3600;
 
 // Mã nhà cung cấp trên TMDB; một nền tảng có thể đổi mã khi đổi gói hoặc đổi tên.
 export const PLATFORMS = {
@@ -62,9 +64,19 @@ export async function platformCatalog(type, id, skip, env, ctx) {
   if (!platform && !country) return null;
   const excluded = country && [country.without, type === 'series' && NOT_DRAMA].filter(Boolean).join(',');
   const page = Math.ceil(Math.max(0, skip) / PAGE_SIZE) + 1;
-  const key = `nentang7:${type}:${id}:${page}`;
+  const key = `nentang8:${type}:${id}:${page}`;
   const saved = env.PHU_DE ? await env.PHU_DE.get(key) : null;
-  if (saved) return finish(JSON.parse(saved), env, ctx);
+  const load = () => loadPage({ type, id, page, key, platform, country, excluded }, env);
+  if (saved) {
+    const { at, metas } = JSON.parse(saved);
+    const stale = Date.now() - at > FRESH_MS;
+    if (stale) ctx.waitUntil(load().catch((error) => console.warn('Làm mới ' + key, String(error))));
+    return { ...(await finish(metas, env, ctx)), stale };
+  }
+  return finish(await load(), env, ctx);
+}
+
+async function loadPage({ type, page, key, platform, country, excluded }, env) {
 
   const kind = type === 'series' ? 'tv' : 'movie';
   const date = type === 'series' ? 'first_air_date' : 'primary_release_date';
@@ -93,8 +105,8 @@ export async function platformCatalog(type, id, skip, env, ctx) {
   const first = (page - 1) * pages + 1;
   const results = (await Promise.all(Array.from({ length: pages }, (_, i) => discover(first + i)))).flatMap((found) => found.results || []);
   const metas = (await Promise.all(results.map((item) => toMeta(item, type, kind, env).catch(() => null)))).filter(Boolean);
-  if (metas.length && env.PHU_DE) await env.PHU_DE.put(key, JSON.stringify(metas), { expirationTtl: KEEP_SECONDS });
-  return finish(metas, env, ctx);
+  if (metas.length && env.PHU_DE) await env.PHU_DE.put(key, JSON.stringify({ at: Date.now(), metas }), { expirationTtl: KEEP_SECONDS });
+  return metas;
 }
 
 async function finish(items, env, ctx) {
@@ -113,7 +125,7 @@ async function toMeta(item, type, kind, env) {
     id: imdb,
     type,
     ...readableName(item, english),
-    poster: item.poster_path ? `${IMAGE}/w500${item.poster_path}` : `https://images.metahub.space/poster/medium/${imdb}/img`,
+    poster: item.poster_path ? `${IMAGE}/w342${item.poster_path}` : `https://images.metahub.space/poster/medium/${imdb}/img`,
     background: item.backdrop_path ? `${IMAGE}/w1280${item.backdrop_path}` : undefined,
     description: item.overview || undefined,
     releaseInfo: released.slice(0, 4),
